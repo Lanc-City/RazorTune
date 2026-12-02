@@ -28,17 +28,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -48,6 +56,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,6 +74,7 @@ import com.example.R
 import com.example.data.OfflineDownloadManager
 import com.example.model.ContentLayoutStyle
 import com.example.model.DownloadStatus
+import com.example.model.DownloadedPlaylistFolder
 import com.example.model.DownloadedTrack
 import com.example.model.PlaylistSummary
 import com.example.model.Track
@@ -78,6 +88,8 @@ import kotlin.math.roundToInt
 fun PlaylistsScreen(
     uiState: PlaylistsUiState,
     downloadedTracks: List<DownloadedTrack> = emptyList(),
+    downloadedPlaylists: List<DownloadedPlaylistFolder> = emptyList(),
+    singleDownloadedTracks: List<DownloadedTrack> = emptyList(),
     downloadStates: Map<String, DownloadStatus> = emptyMap(),
     currentTrackId: String? = null,
     onRefresh: () -> Unit,
@@ -85,11 +97,42 @@ fun PlaylistsScreen(
     onOpenPlaylist: (PlaylistSummary) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit = { _, _ -> },
     onOpenTrackMenu: (Track) -> Unit = {},
+    onDeletePlaylist: ((PlaylistSummary) -> Unit)? = null,
     thumbnailCornerRadius: Int = 16,
     contentLayoutStyle: ContentLayoutStyle = ContentLayoutStyle.STANDARD,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Library, 1 = Downloaded
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var pendingDeletePlaylist by remember { mutableStateOf<PlaylistSummary?>(null) }
+
+    pendingDeletePlaylist?.let { playlistToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePlaylist = null },
+            title = { Text("Delete playlist?") },
+            text = { Text("Are you sure you want to delete \"${playlistToDelete.title}\"? This action will also delete any offline downloads for this playlist.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val p = playlistToDelete
+                        pendingDeletePlaylist = null
+                        onDeletePlaylist?.invoke(p)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_playlist_button"),
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeletePlaylist = null },
+                    modifier = Modifier.testTag("cancel_delete_playlist_button"),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     Column(
         modifier = modifier
@@ -166,13 +209,57 @@ fun PlaylistsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(if (selectedTab == 0) "Search library playlists..." else "Search downloaded tracks...")
+                },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.testTag("clear_search_query_button")
+                        ) {
+                            Icon(imageVector = Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("downloads_library_search_filter")
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             if (selectedTab == 1) {
-                val offlineTracks = remember(downloadedTracks) { downloadedTracks.map { it.toTrack() } }
+                val filteredPlaylists = remember(downloadedPlaylists, searchQuery) {
+                    if (searchQuery.isBlank()) downloadedPlaylists
+                    else downloadedPlaylists.filter {
+                        it.title.contains(searchQuery, ignoreCase = true)
+                    }
+                }
+                val filteredSingles = remember(singleDownloadedTracks, searchQuery) {
+                    val tracks = singleDownloadedTracks.map { it.toTrack() }
+                    if (searchQuery.isBlank()) tracks
+                    else tracks.filter {
+                        it.title.contains(searchQuery, ignoreCase = true) ||
+                        it.artist.contains(searchQuery, ignoreCase = true)
+                    }
+                }
                 val totalOfflineBytes = remember(downloadedTracks) {
                     downloadedTracks.sumOf { it.fileSizeBytes }
                 }
 
-                if (offlineTracks.isEmpty()) {
+                val hasAnyDownloads = downloadedPlaylists.isNotEmpty() || singleDownloadedTracks.isNotEmpty() || downloadedTracks.isNotEmpty()
+                val hasMatchingResults = filteredPlaylists.isNotEmpty() || filteredSingles.isNotEmpty()
+
+                if (!hasAnyDownloads) {
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
@@ -200,6 +287,19 @@ fun PlaylistsScreen(
                             )
                         }
                     }
+                } else if (!hasMatchingResults) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No matching downloaded content found for \"$searchQuery\"",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 } else {
                     val offlineSpacing = when (contentLayoutStyle) {
                         ContentLayoutStyle.COMPACT -> 2.dp
@@ -222,52 +322,76 @@ fun PlaylistsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "${offlineTracks.size} tracks • ${OfflineDownloadManager.formatBytes(totalOfflineBytes)}",
+                                    text = "${downloadedTracks.size} tracks • ${OfflineDownloadManager.formatBytes(totalOfflineBytes)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Button(
-                                    onClick = { onPlayTracks(offlineTracks, 0) },
-                                    modifier = Modifier
-                                        .heightIn(min = 44.dp)
-                                        .testTag("downloaded_play_all_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.action_play_all))
-                                }
                             }
                         }
 
-                        itemsIndexed(
-                            items = offlineTracks,
-                            key = { index, track -> "offline_${index}_${track.videoId}" },
-                        ) { index, track ->
-                            TrackRow(
-                                track = track,
-                                isCurrentTrack = track.videoId == currentTrackId,
-                                onClick = { onPlayTracks(offlineTracks, index) },
-                                thumbnailCornerRadius = thumbnailCornerRadius,
-                                contentLayoutStyle = contentLayoutStyle,
-                                downloadStatus = downloadStates[track.videoId] ?: DownloadStatus.DOWNLOADED,
-                                trailingContent = {
-                                    IconButton(
-                                        onClick = { onOpenTrackMenu(track) },
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("track_more_${track.videoId}"),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "Track options",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                },
-                            )
+                        if (filteredPlaylists.isNotEmpty()) {
+                            item(key = "downloaded_playlists_header") {
+                                Text(
+                                    text = "Downloaded Playlists",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                                )
+                            }
+
+                            items(filteredPlaylists, key = { "downloaded_playlist_${it.playlistId}" }) { folder ->
+                                val summary = PlaylistSummary(
+                                    id = folder.playlistId,
+                                    title = folder.title,
+                                    subtitle = "${folder.tracks.size} offline songs • ${OfflineDownloadManager.formatBytes(folder.totalSizeBytes)}",
+                                    songCountText = "${folder.tracks.size} songs",
+                                    thumbnailUrl = folder.tracks.firstOrNull()?.thumbnailUrl,
+                                )
+                                PlaylistCardRow(
+                                    playlist = summary,
+                                    thumbnailCornerRadius = thumbnailCornerRadius,
+                                    onClick = { onOpenPlaylist(summary) },
+                                )
+                            }
+                        }
+
+                        if (filteredSingles.isNotEmpty()) {
+                            item(key = "single_tracks_header") {
+                                Text(
+                                    text = "Single Tracks",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                                )
+                            }
+
+                            itemsIndexed(
+                                items = filteredSingles,
+                                key = { index, track -> "offline_single_${index}_${track.videoId}" },
+                            ) { index, track ->
+                                TrackRow(
+                                    track = track,
+                                    isCurrentTrack = track.videoId == currentTrackId,
+                                    onClick = { onPlayTracks(filteredSingles, index) },
+                                    thumbnailCornerRadius = thumbnailCornerRadius,
+                                    contentLayoutStyle = contentLayoutStyle,
+                                    downloadStatus = downloadStates[track.videoId] ?: DownloadStatus.DOWNLOADED,
+                                    trailingContent = {
+                                        IconButton(
+                                            onClick = { onOpenTrackMenu(track) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("track_more_${track.videoId}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = "Track options",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -347,6 +471,13 @@ fun PlaylistsScreen(
                     }
 
                     is PlaylistsUiState.Success -> {
+                        val filteredPlaylists = remember(uiState.playlists, searchQuery) {
+                            if (searchQuery.isBlank()) uiState.playlists
+                            else uiState.playlists.filter {
+                                it.title.contains(searchQuery, ignoreCase = true) ||
+                                it.subtitle.contains(searchQuery, ignoreCase = true)
+                            }
+                        }
                         if (uiState.playlists.isEmpty()) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -355,6 +486,19 @@ fun PlaylistsScreen(
                                 Text(
                                     text = "No playlists found in your YouTube Music library.",
                                     style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else if (filteredPlaylists.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(200.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "No matching playlists found for \"$searchQuery\"",
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -368,11 +512,12 @@ fun PlaylistsScreen(
                                         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        items(uiState.playlists, key = { it.id }) { playlist ->
+                                        items(filteredPlaylists, key = { it.id }) { playlist ->
                                             PlaylistCardRow(
                                                 playlist = playlist,
                                                 thumbnailCornerRadius = thumbnailCornerRadius,
                                                 onClick = { onOpenPlaylist(playlist) },
+                                                onDeletePlaylist = { p -> pendingDeletePlaylist = p },
                                             )
                                         }
                                     }
@@ -391,12 +536,13 @@ fun PlaylistsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(gap),
                                         verticalArrangement = Arrangement.spacedBy(gap),
                                     ) {
-                                        items(uiState.playlists, key = { it.id }) { playlist ->
+                                        items(filteredPlaylists, key = { it.id }) { playlist ->
                                             PlaylistGridCard(
                                                 playlist = playlist,
                                                 thumbnailCornerRadius = thumbnailCornerRadius,
                                                 showcase = contentLayoutStyle == ContentLayoutStyle.SHOWCASE,
                                                 onClick = { onOpenPlaylist(playlist) },
+                                                onDeletePlaylist = { p -> pendingDeletePlaylist = p },
                                             )
                                         }
                                     }
@@ -416,80 +562,125 @@ private fun PlaylistGridCard(
     thumbnailCornerRadius: Int,
     showcase: Boolean,
     onClick: () -> Unit,
+    onDeletePlaylist: ((PlaylistSummary) -> Unit)? = null,
 ) {
     val thumbRadius = (thumbnailCornerRadius * 12f / 16f).roundToInt().coerceIn(0, 28).dp
     val cardShape = RoundedCornerShape((thumbnailCornerRadius + 2).coerceIn(10, 22).dp)
     val thumbShape = RoundedCornerShape(thumbRadius)
 
     val cardContent: @Composable () -> Unit = {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (showcase) Modifier.padding(10.dp) else Modifier.padding(4.dp)),
-        ) {
-            Box(
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(thumbShape)
-                    .background(
-                        if (playlist.isLikedSongs) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = thumbShape,
-                    ),
-                contentAlignment = Alignment.Center,
+                    .then(if (showcase) Modifier.padding(10.dp) else Modifier.padding(4.dp)),
             ) {
-                Icon(
-                    imageVector = if (playlist.isLikedSongs) {
-                        Icons.Rounded.Favorite
-                    } else {
-                        Icons.AutoMirrored.Rounded.PlaylistPlay
-                    },
-                    contentDescription = null,
-                    tint = if (playlist.isLikedSongs) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(if (showcase) 38.dp else 28.dp),
-                )
-                if (!playlist.thumbnailUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = playlist.thumbnailUrl,
-                        contentDescription = "${playlist.title} cover",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize(),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clip(thumbShape)
+                        .background(
+                            if (playlist.isLikedSongs) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = thumbShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (playlist.isLikedSongs) {
+                            Icons.Rounded.Favorite
+                        } else {
+                            Icons.AutoMirrored.Rounded.PlaylistPlay
+                        },
+                        contentDescription = null,
+                        tint = if (playlist.isLikedSongs) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(if (showcase) 38.dp else 28.dp),
                     )
+                    if (!playlist.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = playlist.thumbnailUrl,
+                            contentDescription = "${playlist.title} cover",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
                 }
+
+                Spacer(modifier = Modifier.height(if (showcase) 8.dp else 5.dp))
+
+                Text(
+                    text = playlist.title,
+                    style = if (showcase) {
+                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    } else {
+                        MaterialTheme.typography.labelLarge
+                    },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = playlist.songCountText ?: playlist.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
-            Spacer(modifier = Modifier.height(if (showcase) 8.dp else 5.dp))
-
-            Text(
-                text = playlist.title,
-                style = if (showcase) {
-                    MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                } else {
-                    MaterialTheme.typography.labelLarge
-                },
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = playlist.songCountText ?: playlist.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (!playlist.isLikedSongs && playlist.id != "LM" && playlist.id != "VLLM" && onDeletePlaylist != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                ) {
+                    var menuExpanded by remember { mutableStateOf(false) }
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
+                            .testTag("playlist_grid_menu_${playlist.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Playlist options",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Delete playlist", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDeletePlaylist(playlist)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -528,6 +719,7 @@ private fun PlaylistCardRow(
     playlist: PlaylistSummary,
     thumbnailCornerRadius: Int = 16,
     onClick: () -> Unit,
+    onDeletePlaylist: ((PlaylistSummary) -> Unit)? = null,
 ) {
     val thumbRadius = (thumbnailCornerRadius * 12f / 16f).roundToInt().coerceIn(0, 28).dp
     Surface(
@@ -610,11 +802,48 @@ private fun PlaylistCardRow(
                 )
             }
 
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = "Open playlist",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!playlist.isLikedSongs && playlist.id != "LM" && playlist.id != "VLLM" && onDeletePlaylist != null) {
+                var menuExpanded by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("playlist_card_menu_${playlist.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Playlist options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Delete playlist", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDeletePlaylist(playlist)
+                            },
+                        )
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Open playlist",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

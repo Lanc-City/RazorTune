@@ -1189,6 +1189,38 @@ class InnerTubeRepository(
         innerTube.addToPlaylist(YouTubeClient.WEB_REMIX, cleanPlaylistId, videoId)
     }
 
+    suspend fun removeTrackFromPlaylist(playlistId: String, videoId: String, setVideoId: String = "") = withContext(Dispatchers.IO) {
+        if (!hasValidSapisidCookie()) {
+            error("Sign in on Settings > Account & Sync to edit playlists.")
+        }
+        innerTube.useLoginForBrowse = true
+        innerTube.dataSyncId = innerTube.dataSyncId?.trim()?.takeIf { it.isNotBlank() }
+        val cleanPlaylistId = playlistId.removePrefix("VL")
+        innerTube.removePlaylistSong(YouTubeClient.WEB_REMIX, cleanPlaylistId, setVideoId, videoId)
+    }
+
+    suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        if (!hasValidSapisidCookie()) {
+            error("Sign in on Settings > Account & Sync to delete playlists.")
+        }
+        innerTube.useLoginForBrowse = true
+        innerTube.dataSyncId = innerTube.dataSyncId?.trim()?.takeIf { it.isNotBlank() }
+        val cleanPlaylistId = playlistId.removePrefix("VL")
+        innerTube.deletePlaylist(YouTubeClient.WEB_REMIX, cleanPlaylistId)
+    }
+
+    suspend fun createPlaylist(title: String): String = withContext(Dispatchers.IO) {
+        if (!hasValidSapisidCookie()) {
+            error("Sign in on Settings > Account & Sync to create playlists.")
+        }
+        innerTube.useLoginForBrowse = true
+        innerTube.dataSyncId = innerTube.dataSyncId?.trim()?.takeIf { it.isNotBlank() }
+        val resp = innerTube.createPlaylist(YouTubeClient.WEB_REMIX, title)
+        val root = json.parseToJsonElement(resp.bodyAsText()) as? JsonObject ?: error("Invalid create playlist response")
+        val playlistId = root.findStringByKey("playlistId") ?: error("Failed to retrieve playlist ID from creation response")
+        playlistId
+    }
+
     suspend fun resolveArtistIdForTrack(track: Track): String? = withContext(Dispatchers.IO) {
         if (!track.artistId.isNullOrBlank() && track.artistId.startsWith("UC")) {
             return@withContext track.artistId

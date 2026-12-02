@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
 import com.example.model.DownloadStatus
+import com.example.model.DownloadedPlaylistFolder
 import com.example.model.DownloadedTrack
 import com.example.model.Track
 import java.io.File
@@ -66,6 +67,12 @@ class OfflineDownloadManager @JvmOverloads constructor(
     private val _downloadedTracks = MutableStateFlow(emptyList<DownloadedTrack>())
     val downloadedTracks get() = _downloadedTracks.asStateFlow()
 
+    private val _downloadedPlaylists = MutableStateFlow(emptyList<DownloadedPlaylistFolder>())
+    val downloadedPlaylists get() = _downloadedPlaylists.asStateFlow()
+
+    private val _singleDownloadedTracks = MutableStateFlow(emptyList<DownloadedTrack>())
+    val singleDownloadedTracks get() = _singleDownloadedTracks.asStateFlow()
+
     private val _totalDownloadedBytes = MutableStateFlow(0L)
     val totalDownloadedBytes get() = _totalDownloadedBytes.asStateFlow()
 
@@ -94,10 +101,14 @@ class OfflineDownloadManager @JvmOverloads constructor(
 
     fun refreshExistingDownloads() {
         try {
-            val tracks = mutableListOf<DownloadedTrack>()
+            val allTracks = mutableListOf<DownloadedTrack>()
             val statesMap = mutableMapOf<String, DownloadStatus>()
             var totalBytes = 0L
 
+            val singleTracksList = mutableListOf<DownloadedTrack>()
+            val playlistFoldersList = mutableListOf<DownloadedPlaylistFolder>()
+
+            // 1. Root single tracks
             offlineDir.listFiles()?.forEach { audioFile ->
                 if (audioFile.isFile && audioFile.length() > 0L) {
                     val videoId = audioFile.nameWithoutExtension
@@ -106,14 +117,8 @@ class OfflineDownloadManager @JvmOverloads constructor(
 
                     val metaFile = File(metaDir, "$videoId.json")
                     val metadata = if (metaFile.exists()) {
-                        try {
-                            json.decodeFromString<DownloadedTrack>(metaFile.readText())
-                        } catch (_: Exception) {
-                            null
-                        }
-                    } else {
-                        null
-                    }
+                        try { json.decodeFromString<DownloadedTrack>(metaFile.readText()) } catch (_: Exception) { null }
+                    } else null
 
                     val downloadedTrack = metadata ?: createDownloadedTrack(
                         videoId = videoId,
@@ -124,12 +129,77 @@ class OfflineDownloadManager @JvmOverloads constructor(
                         fileSize = audioFile.length(),
                         timestamp = audioFile.lastModified()
                     )
-                    tracks.add(downloadedTrack)
+                    singleTracksList.add(downloadedTrack)
+                    allTracks.add(downloadedTrack)
                 }
             }
 
-            tracks.sortByDescending { getTrackTimestamp(it) }
-            _downloadedTracks.value = tracks
+            // 2. Playlist directories
+            offlineDir.listFiles()?.forEach { subDir ->
+                if (subDir.isDirectory && subDir.name.startsWith("playlist_")) {
+                    val cleanId = subDir.name.removePrefix("playlist_")
+                    val subMetaDir = File(metaDir, subDir.name)
+
+                    var playlistTitle = "Playlist $cleanId"
+                    val infoFile = File(subMetaDir, "playlist_info.json")
+                    if (infoFile.exists()) {
+                        try {
+                            val jsonObj = json.parseToJsonElement(infoFile.readText()) as? kotlinx.serialization.json.JsonObject
+                            playlistTitle = jsonObj?.get("title")?.toString()?.removeSurrounding("\"") ?: playlistTitle
+                        } catch (_: Exception) {}
+                    }
+
+                    val pTracks = mutableListOf<DownloadedTrack>()
+                    var pBytes = 0L
+
+                    subDir.listFiles()?.forEach { audioFile ->
+                        if (audioFile.isFile && audioFile.length() > 0L) {
+                            val videoId = audioFile.nameWithoutExtension
+                            statesMap[videoId] = DownloadStatus.DOWNLOADED
+                            totalBytes += audioFile.length()
+                            pBytes += audioFile.length()
+
+                            val metaFile = File(subMetaDir, "$videoId.json")
+                            val metadata = if (metaFile.exists()) {
+                                try { json.decodeFromString<DownloadedTrack>(metaFile.readText()) } catch (_: Exception) { null }
+                            } else null
+
+                            val downloadedTrack = metadata ?: createDownloadedTrack(
+                                videoId = videoId,
+                                title = "Downloaded Track ($videoId)",
+                                artist = "Unknown Artist",
+                                duration = 0,
+                                thumbnailUrl = "",
+                                fileSize = audioFile.length(),
+                                timestamp = audioFile.lastModified()
+                            )
+                            pTracks.add(downloadedTrack)
+                            if (allTracks.none { getDownloadedTrackId(it) == videoId }) {
+                                allTracks.add(downloadedTrack)
+                            }
+                        }
+                    }
+
+                    if (pTracks.isNotEmpty()) {
+                        pTracks.sortByDescending { getTrackTimestamp(it) }
+                        playlistFoldersList.add(
+                            DownloadedPlaylistFolder(
+                                playlistId = cleanId,
+                                title = playlistTitle,
+                                tracks = pTracks,
+                                totalSizeBytes = pBytes,
+                            )
+                        )
+                    }
+                }
+            }
+
+            singleTracksList.sortByDescending { getTrackTimestamp(it) }
+            allTracks.sortByDescending { getTrackTimestamp(it) }
+
+            _downloadedTracks.value = allTracks
+            _singleDownloadedTracks.value = singleTracksList
+            _downloadedPlaylists.value = playlistFoldersList
             _downloadStates.value = statesMap
             _totalDownloadedBytes.value = totalBytes
         } catch (e: Exception) {
@@ -145,27 +215,80 @@ class OfflineDownloadManager @JvmOverloads constructor(
         if (m4aFile.exists() && m4aFile.length() > 0L) return m4aFile
         val legacyFile = File(offlineDir, videoId)
         if (legacyFile.exists() && legacyFile.length() > 0L) return legacyFile
+
+        offlineDir.listFiles()?.forEach { subDir ->
+            if (subDir.isDirectory && subDir.name.startsWith("playlist_")) {
+                val subM4a = File(subDir, "$videoId.m4a")
+                if (subM4a.exists() && subM4a.length() > 0L) return subM4a
+            }
+        }
         return null
     }
 
-    private suspend fun getTrackStreamUrl(track: Track): String? {
-        return try {
-            val repo = repository as? InnerTubeRepository ?: return null
-            val stream = repo.resolveAudioStream(track.videoId)
-            stream.audioUrl
+    private fun getPlaylistOfflineDir(playlistId: String): File {
+        val cleanId = playlistId.removePrefix("VL")
+        return File(offlineDir, "playlist_$cleanId").apply { if (!exists()) mkdirs() }
+    }
+
+    private fun getPlaylistMetaDir(playlistId: String): File {
+        val cleanId = playlistId.removePrefix("VL")
+        return File(metaDir, "playlist_$cleanId").apply { if (!exists()) mkdirs() }
+    }
+
+    suspend fun deletePlaylistDownloads(playlistId: String) = withContext(Dispatchers.IO) {
+        try {
+            val cleanId = playlistId.removePrefix("VL")
+            val pDir = File(offlineDir, "playlist_$cleanId")
+            if (pDir.exists()) {
+                pDir.deleteRecursively()
+            }
+            val mDir = File(metaDir, "playlist_$cleanId")
+            if (mDir.exists()) {
+                mDir.deleteRecursively()
+            }
+            refreshExistingDownloads()
         } catch (e: Exception) {
-            Log.e("OfflineDownloadManager", "Failed to resolve audio stream for ${track.videoId}", e)
-            null
+            Log.e("OfflineDownloadManager", "Failed to delete playlist downloads for $playlistId", e)
         }
     }
 
-    private suspend fun downloadTrackInternal(track: Track): Result<Pair<DownloadedTrack, File>> = withContext(Dispatchers.IO) {
+    @JvmOverloads
+    fun downloadPlaylist(
+        playlistId: String,
+        playlistTitle: String = "Playlist ${playlistId.removePrefix("VL")}",
+        tracks: List<Track>,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+        onComplete: (successCount: Int, failedCount: Int) -> Unit = { _, _ -> }
+    ) {
+        scope.launch {
+            val mDir = getPlaylistMetaDir(playlistId)
+            try {
+                val infoFile = File(mDir, "playlist_info.json")
+                val infoJson = """{"id":"$playlistId","title":"$playlistTitle"}"""
+                infoFile.writeText(infoJson)
+            } catch (_: Exception) {}
+
+            downloadTracks(tracks, playlistId = playlistId, onProgress = onProgress, onAllComplete = onComplete)
+        }
+    }
+
+    private suspend fun downloadTrackInternalToDirs(
+        track: Track,
+        targetOfflineDir: File,
+        targetMetaDir: File
+    ): Result<Pair<DownloadedTrack, File>> = withContext(Dispatchers.IO) {
         val trackId = getTrackId(track)
         val trackTitle = getTrackTitle(track)
         val trackUrl = getTrackStreamUrl(track)
 
-        if (_downloadStates.value[trackId] == DownloadStatus.DOWNLOADING) {
-            return@withContext Result.failure(IllegalStateException("Already downloading \"$trackTitle\""))
+        if (_downloadStates.value[trackId] == DownloadStatus.DOWNLOADED) {
+            val existingFile = File(targetOfflineDir, "$trackId.m4a")
+            if (existingFile.exists()) {
+                val metaFile = File(targetMetaDir, "$trackId.json")
+                val meta = if (metaFile.exists()) runCatching { json.decodeFromString<DownloadedTrack>(metaFile.readText()) }.getOrNull() else null
+                val dt = meta ?: createDownloadedTrack(trackId, trackTitle, getTrackArtist(track), getTrackDuration(track), getTrackThumbnail(track), existingFile.length(), System.currentTimeMillis())
+                return@withContext Result.success(dt to existingFile)
+            }
         }
 
         downloadSemaphore.withPermit {
@@ -178,7 +301,7 @@ class OfflineDownloadManager @JvmOverloads constructor(
 
             while (attempt < maxAttempts) {
                 attempt++
-                val targetFile = File(offlineDir, "$trackId.m4a")
+                val targetFile = File(targetOfflineDir, "$trackId.m4a")
                 val tempFile = File(tempDir, "$trackId.tmp")
 
                 try {
@@ -250,7 +373,7 @@ class OfflineDownloadManager @JvmOverloads constructor(
                         timestamp = System.currentTimeMillis()
                     )
 
-                    val metaFile = File(metaDir, "$trackId.json")
+                    val metaFile = File(targetMetaDir, "$trackId.json")
                     metaFile.writeText(json.encodeToString(DownloadedTrack.serializer(), downloadedTrack))
 
                     return@withContext Result.success(downloadedTrack to targetFile)
@@ -269,19 +392,28 @@ class OfflineDownloadManager @JvmOverloads constructor(
         }
     }
 
-    fun downloadTrack(track: Track, onComplete: (Result<File>) -> Unit) {
+    private suspend fun getTrackStreamUrl(track: Track): String? {
+        return try {
+            val repo = repository as? InnerTubeRepository ?: return null
+            val stream = repo.resolveAudioStream(track.videoId)
+            stream.audioUrl
+        } catch (e: Exception) {
+            Log.e("OfflineDownloadManager", "Failed to resolve audio stream for ${track.videoId}", e)
+            null
+        }
+    }
+
+    fun downloadTrack(track: Track, playlistId: String? = null, onComplete: (Result<File>) -> Unit) {
         scope.launch {
             val trackId = getTrackId(track)
-            val result = downloadTrackInternal(track)
+            val pDir = if (playlistId != null) getPlaylistOfflineDir(playlistId) else offlineDir
+            val mDir = if (playlistId != null) getPlaylistMetaDir(playlistId) else metaDir
+            val result = downloadTrackInternalToDirs(track, pDir, mDir)
             if (result.isSuccess) {
-                val (downloadedTrack, targetFile) = result.getOrThrow()
+                val (_, targetFile) = result.getOrThrow()
                 _downloadStates.update { map -> map + (trackId to DownloadStatus.DOWNLOADED) }
                 _downloadProgress.update { map -> map + (trackId to 1f) }
-                _downloadedTracks.update { current ->
-                    val updated = listOf(downloadedTrack) + current.filter { getDownloadedTrackId(it) != trackId }
-                    _totalDownloadedBytes.value = updated.sumOf { getDownloadedTrackSize(it) }
-                    updated
-                }
+                refreshExistingDownloads()
                 onComplete(Result.success(targetFile))
             } else {
                 onComplete(Result.failure(result.exceptionOrNull() ?: IOException("Download failed")))
@@ -291,11 +423,18 @@ class OfflineDownloadManager @JvmOverloads constructor(
 
     fun downloadTracks(
         tracks: List<Track>,
+        playlistId: String? = null,
         onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
         onAllComplete: (successCount: Int, failedCount: Int) -> Unit = { _, _ -> }
     ) {
         scope.launch {
-            val tracksToDownload = tracks.filter { getStatus(getTrackId(it)) != DownloadStatus.DOWNLOADED }
+            val pDir = if (playlistId != null) getPlaylistOfflineDir(playlistId) else offlineDir
+            val mDir = if (playlistId != null) getPlaylistMetaDir(playlistId) else metaDir
+            val tracksToDownload = tracks.filter { 
+                val videoId = getTrackId(it)
+                val targetFile = File(pDir, "$videoId.m4a")
+                !targetFile.exists() || targetFile.length() == 0L
+            }
             var successCount = 0
             var failedCount = 0
             var completedCount = 0
@@ -303,16 +442,11 @@ class OfflineDownloadManager @JvmOverloads constructor(
 
             for (track in tracksToDownload) {
                 val trackId = getTrackId(track)
-                val result = downloadTrackInternal(track)
+                val result = downloadTrackInternalToDirs(track, pDir, mDir)
                 if (result.isSuccess) {
-                    val (downloadedTrack, _) = result.getOrThrow()
                     _downloadStates.update { map -> map + (trackId to DownloadStatus.DOWNLOADED) }
                     _downloadProgress.update { map -> map + (trackId to 1f) }
-                    _downloadedTracks.update { current ->
-                        val updated = listOf(downloadedTrack) + current.filter { getDownloadedTrackId(it) != trackId }
-                        _totalDownloadedBytes.value = updated.sumOf { getDownloadedTrackSize(it) }
-                        updated
-                    }
+                    refreshExistingDownloads()
                     successCount++
                 } else {
                     failedCount++
@@ -329,14 +463,20 @@ class OfflineDownloadManager @JvmOverloads constructor(
             getDownloadedFile(videoId)?.delete()
             File(metaDir, "$videoId.json").delete()
             File(offlineDir, "$videoId.art").delete()
+            metaDir.listFiles()?.forEach { file ->
+                if (file.isDirectory && file.name.startsWith("playlist_")) {
+                    File(file, "$videoId.json").delete()
+                }
+            }
+            offlineDir.listFiles()?.forEach { file ->
+                if (file.isDirectory && file.name.startsWith("playlist_")) {
+                    File(file, "$videoId.art").delete()
+                }
+            }
 
             _downloadStates.update { map -> map.filterKeys { it != videoId } }
             _downloadProgress.update { map -> map.filterKeys { it != videoId } }
-            _downloadedTracks.update { list ->
-                val updated = list.filter { getDownloadedTrackId(it) != videoId }
-                _totalDownloadedBytes.value = updated.sumOf { getDownloadedTrackSize(it) }
-                updated
-            }
+            refreshExistingDownloads()
         } catch (e: Exception) {
             Log.e("OfflineDownloadManager", "Failed to remove download $videoId", e)
         }

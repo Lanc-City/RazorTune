@@ -105,6 +105,7 @@ import com.example.model.NavBarStyle
 import com.example.model.SearchFilterOption
 import com.example.model.Track
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.NowPlayingSheet
 import com.example.ui.components.TrackActionsSheet
@@ -136,6 +137,7 @@ import com.example.ui.viewmodel.ThemeViewModel
 import com.example.ui.viewmodel.TrackActionsViewModel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import com.example.model.PlaylistSummary
 import com.example.model.SearchBarStyle
 
 @Serializable
@@ -311,6 +313,8 @@ fun RazorTuneApp(
 
     val downloadStates by trackActionsViewModel.downloadStates.collectAsStateWithLifecycle()
     val downloadedTracks by storageViewModel.downloadedTracks.collectAsStateWithLifecycle()
+    val downloadedPlaylists by storageViewModel.downloadedPlaylists.collectAsStateWithLifecycle()
+    val singleDownloadedTracks by storageViewModel.singleDownloadedTracks.collectAsStateWithLifecycle()
     val totalDownloadedBytes by storageViewModel.totalDownloadedBytes.collectAsStateWithLifecycle()
     val cacheSizeBytes by storageViewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val downloadOverWifiOnly by storageViewModel.downloadOverWifiOnly.collectAsStateWithLifecycle()
@@ -320,10 +324,12 @@ fun RazorTuneApp(
 
     var showNowPlayingSheet by rememberSaveable { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var showCreatePlaylistForPicker by rememberSaveable { mutableStateOf(false) }
     var notificationRequested by rememberSaveable { mutableStateOf(false) }
     var audioPermissionRequested by rememberSaveable { mutableStateOf(false) }
 
     var menuTrack by remember { mutableStateOf<Track?>(null) }
+    var activeRemoveFromPlaylist by remember { mutableStateOf<(() -> Unit)?>(null) }
     var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
     var detailsTrack by remember { mutableStateOf<Track?>(null) }
 
@@ -587,6 +593,8 @@ fun RazorTuneApp(
                                 PlaylistsScreen(
                                     uiState = playlistsState,
                                     downloadedTracks = downloadedTracks,
+                                    downloadedPlaylists = downloadedPlaylists,
+                                    singleDownloadedTracks = singleDownloadedTracks,
                                     downloadStates = downloadStates,
                                     currentTrackId = playbackState.currentTrack?.videoId,
                                     thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
@@ -596,6 +604,13 @@ fun RazorTuneApp(
                                     onOpenPlaylist = { playlist ->
                                         navController.navigate(
                                             PlaylistDetailRoute(playlist.id, playlist.title),
+                                        )
+                                    },
+                                    onDeletePlaylist = { playlist ->
+                                        playlistsViewModel.deletePlaylist(
+                                            playlistId = playlist.id,
+                                            onFeedback = ::showFeedback,
+                                            onComplete = { playlistsViewModel.refresh() },
                                         )
                                     },
                                     onPlayTracks = { tracks, idx -> playTracks(tracks, idx) },
@@ -627,9 +642,24 @@ fun RazorTuneApp(
                                     },
                                     onPlayTracks = { tracks, idx -> playTracks(tracks, idx) },
                                     onDownloadAll = { tracks ->
-                                        trackActionsViewModel.downloadAll(tracks, ::showFeedback)
+                                        trackActionsViewModel.downloadPlaylist(route.playlistId, route.title, tracks, ::showFeedback)
                                     },
-                                    onOpenTrackMenu = { track -> menuTrack = track },
+                                    onOpenTrackMenu = { track ->
+                                        menuTrack = track
+                                        activeRemoveFromPlaylist = {
+                                            detailViewModel.removeTrackFromPlaylist(route.playlistId, track, ::showFeedback)
+                                        }
+                                    },
+                                    onDeletePlaylist = {
+                                        detailViewModel.deletePlaylist(
+                                            playlistId = route.playlistId,
+                                            onFeedback = ::showFeedback,
+                                            onComplete = {
+                                                playlistsViewModel.refresh()
+                                                navController.popBackStack()
+                                            },
+                                        )
+                                    },
                                 )
                             }
 
@@ -921,6 +951,7 @@ fun RazorTuneApp(
             lyricsState = lyricsState,
             sleepTimerState = sleepTimerState,
             downloadStates = downloadStates,
+            playlists = (playlistsState as? PlaylistsUiState.Success)?.playlists ?: emptyList(),
             reduceVisualEffects = reduceVisualEffects,
             visualizerMagnitudes = visualizerMagnitudes,
             hasPromptedAudioPermission = audioPermissionRequested,
@@ -949,6 +980,29 @@ fun RazorTuneApp(
             },
             onOpenMoreMenu = { menuTrack = currentTrack },
             onOpenQueueTrackMenu = { track -> menuTrack = track },
+            onAddToPlaylist = { track, playlist ->
+                val playlistSummary = playlist as? PlaylistSummary
+                if (playlistSummary != null) {
+                    trackActionsViewModel.addToPlaylist(playlistSummary, track, ::showFeedback)
+                }
+            },
+            onCreatePlaylist = { playlistName ->
+                playlistsViewModel.createPlaylist(
+                    title = playlistName,
+                    onComplete = { newPlaylistId ->
+                        val newPlaylist = PlaylistSummary(
+                            id = newPlaylistId,
+                            title = playlistName,
+                            subtitle = "Custom Playlist",
+                            songCountText = "1 song",
+                            thumbnailUrl = null,
+                        )
+                        trackActionsViewModel.addToPlaylist(newPlaylist, currentTrack, ::showFeedback)
+                        playlistsViewModel.refresh()
+                    },
+                    onFeedback = ::showFeedback,
+                )
+            },
         )
     }
 
@@ -959,7 +1013,15 @@ fun RazorTuneApp(
             downloadStatus = downloadStatus,
             isLiked = selectedTrack.videoId in likedVideoIds,
             thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
-            onDismiss = { menuTrack = null },
+            onDismiss = {
+                menuTrack = null
+                activeRemoveFromPlaylist = null
+            },
+            onRemoveFromPlaylist = activeRemoveFromPlaylist?.let { removeAction ->
+                {
+                    removeAction()
+                }
+            },
             onAddToQueue = {
                 playbackController.addToQueue(selectedTrack)
                 showFeedback("Added \"${selectedTrack.title}\" to queue")
@@ -1020,11 +1082,40 @@ fun RazorTuneApp(
             onSelectPlaylist = { playlist ->
                 trackActionsViewModel.addToPlaylist(playlist, targetTrack, ::showFeedback)
             },
+            onCreateNewPlaylistClicked = {
+                showCreatePlaylistForPicker = true
+            },
             onOpenAccountSync = {
                 showNowPlayingSheet = false
                 navController.navigate(AccountRoute)
             },
             onDismiss = { playlistPickerTrack = null },
+        )
+    }
+
+    if (showCreatePlaylistForPicker && playlistPickerTrack != null) {
+        val targetTrack = playlistPickerTrack!!
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistForPicker = false },
+            onCreatePlaylist = { playlistName ->
+                playlistsViewModel.createPlaylist(
+                    title = playlistName,
+                    onComplete = { newPlaylistId ->
+                        val newPlaylist = PlaylistSummary(
+                            id = newPlaylistId,
+                            title = playlistName,
+                            subtitle = "Custom Playlist",
+                            songCountText = "1 song",
+                            thumbnailUrl = null,
+                        )
+                        trackActionsViewModel.addToPlaylist(newPlaylist, targetTrack, ::showFeedback)
+                        playlistsViewModel.refresh()
+                        playlistPickerTrack = null
+                    },
+                    onFeedback = ::showFeedback,
+                )
+                showCreatePlaylistForPicker = false
+            }
         )
     }
 

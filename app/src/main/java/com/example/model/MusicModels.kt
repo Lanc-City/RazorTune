@@ -227,3 +227,11 @@ data class DownloadedTrack(
     )
 }
 
+@Immutable
+data class DownloadedPlaylistFolder(
+    val playlistId: String,
+    val title: String,
+    val tracks: List<DownloadedTrack>,
+    val totalSizeBytes: Long,
+)
+

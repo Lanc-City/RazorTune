@@ -23,7 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
@@ -78,6 +81,7 @@ fun TrackActionsSheet(
     onShare: () -> Unit,
     onToggleLyrics: () -> Unit,
     onDetails: () -> Unit,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val cardShape = RoundedCornerShape(24.dp)
@@ -252,6 +256,23 @@ fun TrackActionsSheet(
                 }
             }
 
+            if (onRemoveFromPlaylist != null) {
+                Surface(
+                    shape = cardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        ActionCardRow(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = "Remove from playlist",
+                            testTag = "action_remove_from_playlist",
+                            onClick = { onDismiss(); onRemoveFromPlaylist() },
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
@@ -340,6 +361,7 @@ fun AddToPlaylistDialog(
     track: Track,
     playlistsState: PlaylistsUiState,
     onSelectPlaylist: (PlaylistSummary) -> Unit,
+    onCreateNewPlaylistClicked: () -> Unit,
     onOpenAccountSync: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -378,17 +400,53 @@ fun AddToPlaylistDialog(
                 }
                 is PlaylistsUiState.Success -> {
                     val editable = playlistsState.playlists.filterNot { it.isLikedSongs || it.id == "VLLM" || it.id == "LM" }
-                    if (editable.isEmpty()) {
-                        Text(
-                            text = "No editable playlists found in your library.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 280.dp),
-                        ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                    ) {
+                        item(key = "create_new_playlist") {
+                            Surface(
+                                onClick = onCreateNewPlaylistClicked,
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "New playlist",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "New playlist",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(bottom = 8.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
+
+                        if (editable.isEmpty()) {
+                            item(key = "empty_playlists") {
+                                Text(
+                                    text = "No editable playlists found in your library.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                            }
+                        } else {
                             items(editable, key = { it.id }) { playlist ->
                                 Row(
                                     modifier = Modifier

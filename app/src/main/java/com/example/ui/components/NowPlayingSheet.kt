@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -40,6 +39,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -76,6 +77,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -130,7 +132,6 @@ import com.example.model.ThemeSettings
 import com.example.model.Track
 import com.example.model.VisualizerStyle
 import com.example.ui.viewmodel.LyricsUiState
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,6 +144,7 @@ fun NowPlayingSheet(
     lyricsState: LyricsUiState = LyricsUiState.Idle,
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     downloadStates: Map<String, DownloadStatus> = emptyMap(),
+    playlists: List<Any> = emptyList(),
     reduceVisualEffects: Boolean = false,
     visualizerMagnitudes: List<Float> = emptyList(),
     hasPromptedAudioPermission: Boolean = false,
@@ -162,6 +164,8 @@ fun NowPlayingSheet(
     onCancelSleepTimer: () -> Unit,
     onOpenMoreMenu: () -> Unit,
     onOpenQueueTrackMenu: (Track) -> Unit,
+    onAddToPlaylist: (Track, Any) -> Unit = { _, _ -> },
+    onCreatePlaylist: (String) -> Unit = {},
 ) {
     val track = playbackState.currentTrack ?: return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -201,6 +205,8 @@ fun NowPlayingSheet(
     var dragFraction by remember(track.videoId) { mutableFloatStateOf(0f) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var showAddToPlaylistSheet by rememberSaveable { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 
     val shouldAnimateVinyl = playbackState.isPlaying && !reduceVisualEffects
     var vinylRotationAngle by remember(track.videoId) { mutableFloatStateOf(0f) }
@@ -1093,7 +1099,7 @@ fun NowPlayingSheet(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Transport Controls with clean liquidGlass modifier support
+                    // Transport Controls
                     if (isFullBleedBackdrop) {
                         val controlContainerModifier = if (liquidGlass) {
                             Modifier.liquidGlass(cornerRadius = 32.dp, glassIntensity = glassT, containerColor = Color.Black)
@@ -1524,6 +1530,30 @@ fun NowPlayingSheet(
         )
     }
 
+    if (showAddToPlaylistSheet) {
+        AddToPlaylistSheet(
+            playlists = playlists,
+            onPlaylistSelected = { playlist ->
+                onAddToPlaylist(track, playlist)
+                showAddToPlaylistSheet = false
+            },
+            onCreateNewPlaylistClicked = {
+                showAddToPlaylistSheet = false
+                showCreatePlaylistDialog = true
+            },
+            onDismiss = { showAddToPlaylistSheet = false }
+        )
+    }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreatePlaylist = { playlistName ->
+                onCreatePlaylist(playlistName)
+            }
+        )
+    }
+
     if (showQueueSheet) {
         val queueSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
         ModalBottomSheet(
@@ -1637,6 +1667,161 @@ fun NowPlayingSheet(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddToPlaylistSheet(
+    playlists: List<Any>,
+    onPlaylistSelected: (Any) -> Unit,
+    onCreateNewPlaylistClicked: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 8.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = "Add to playlist",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.6f),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                item(key = "create_new_playlist") {
+                    Surface(
+                        onClick = onCreateNewPlaylistClicked,
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "New playlist",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text(
+                                text = "New playlist",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                }
+
+                items(playlists, key = { it.toString() }) { playlist ->
+                    val playlistName = playlist.toString()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable { onPlaylistSelected(playlist) }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = playlistName,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CreatePlaylistDialog(
+    onDismiss: () -> Unit,
+    onCreatePlaylist: (String) -> Unit
+) {
+    var playlistName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "New playlist",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = playlistName,
+                onValueChange = { playlistName = it },
+                label = { Text("Playlist name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (playlistName.isNotBlank()) {
+                        onCreatePlaylist(playlistName.trim())
+                        onDismiss()
+                    }
+                },
+                enabled = playlistName.isNotBlank()
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

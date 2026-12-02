@@ -8,6 +8,7 @@ import com.example.model.ArtworkPaletteColors
 import com.example.model.ContentLayoutStyle
 import com.example.model.DarkThemeMode
 import com.example.model.DownloadStatus
+import com.example.model.DownloadedPlaylistFolder
 import com.example.model.DownloadedTrack
 import com.example.model.HomeShelf
 import com.example.model.HomeMoodChip
@@ -292,6 +293,7 @@ class PlaylistsViewModel : ViewModel() {
     private val app = RazorTuneApplication.instance
     private val repository = app.repository
     private val authStore = app.authStore
+    private val downloadManager = app.downloadManager
 
     private val _uiState = MutableStateFlow<PlaylistsUiState>(PlaylistsUiState.SignedOut)
     val uiState: StateFlow<PlaylistsUiState> = _uiState.asStateFlow()
@@ -335,6 +337,50 @@ class PlaylistsViewModel : ViewModel() {
             )
         }
     }
+
+    fun createPlaylist(
+        title: String,
+        onComplete: (String) -> Unit = {},
+        onFeedback: (String) -> Unit = {},
+    ) {
+        if (!repository.isSignedIn()) {
+            onFeedback("Sign in on Settings > Account & Sync to create playlists.")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                repository.createPlaylist(title)
+            }.onSuccess { playlistId ->
+                onFeedback("Created playlist \"$title\"")
+                loadPlaylists()
+                onComplete(playlistId)
+            }.onFailure { err ->
+                onFeedback(err.localizedMessage ?: "Couldn't create playlist \"$title\"")
+            }
+        }
+    }
+
+    fun deletePlaylist(
+        playlistId: String,
+        onFeedback: (String) -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (repository.isSignedIn()) {
+                        runCatching { repository.deletePlaylist(playlistId) }
+                    }
+                    downloadManager.deletePlaylistDownloads(playlistId)
+                }
+                onFeedback("Deleted playlist")
+                loadPlaylists()
+                onComplete()
+            } catch (err: Exception) {
+                onFeedback(err.localizedMessage ?: "Couldn't delete playlist")
+            }
+        }
+    }
 }
 
 sealed interface PlaylistDetailUiState {
@@ -349,7 +395,9 @@ sealed interface PlaylistDetailUiState {
 }
 
 class PlaylistDetailViewModel : ViewModel() {
-    private val repository = RazorTuneApplication.instance.repository
+    private val app = RazorTuneApplication.instance
+    private val repository = app.repository
+    private val downloadManager = app.downloadManager
 
     private val _uiState = MutableStateFlow<PlaylistDetailUiState>(PlaylistDetailUiState.Loading)
     val uiState: StateFlow<PlaylistDetailUiState> = _uiState.asStateFlow()
@@ -381,6 +429,51 @@ class PlaylistDetailViewModel : ViewModel() {
     fun reload(playlistId: String, fallbackTitle: String) {
         loadedId = null
         load(playlistId, fallbackTitle)
+    }
+
+    fun removeTrackFromPlaylist(
+        playlistId: String,
+        track: Track,
+        onFeedback: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    repository.removeTrackFromPlaylist(playlistId, track.videoId)
+                }
+                onFeedback("Removed \"${track.title}\" from playlist")
+                _uiState.update { currentState ->
+                    if (currentState is PlaylistDetailUiState.Success) {
+                        currentState.copy(tracks = currentState.tracks.filter { it.videoId != track.videoId })
+                    } else {
+                        currentState
+                    }
+                }
+            } catch (err: Exception) {
+                onFeedback(err.localizedMessage ?: "Couldn't remove track from playlist")
+            }
+        }
+    }
+
+    fun deletePlaylist(
+        playlistId: String,
+        onFeedback: (String) -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (repository.isSignedIn()) {
+                        runCatching { repository.deletePlaylist(playlistId) }
+                    }
+                    downloadManager.deletePlaylistDownloads(playlistId)
+                }
+                onFeedback("Deleted playlist")
+                onComplete()
+            } catch (err: Exception) {
+                onFeedback(err.localizedMessage ?: "Couldn't delete playlist")
+            }
+        }
     }
 }
 
@@ -695,6 +788,89 @@ class TrackActionsViewModel : ViewModel() {
         )
     }
 
+    fun createPlaylist(
+        title: String,
+        onComplete: (String) -> Unit = {},
+        onFeedback: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repository.createPlaylist(title)
+            }.onSuccess { playlistId ->
+                onFeedback("Created playlist \"$title\"")
+                onComplete(playlistId)
+            }.onFailure { err ->
+                onFeedback(err.localizedMessage ?: "Couldn't create playlist \"$title\"")
+            }
+        }
+    }
+
+    fun removeFromPlaylist(
+        playlistId: String,
+        track: Track,
+        onFeedback: (String) -> Unit = {},
+        onRemoved: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    repository.removeTrackFromPlaylist(playlistId, track.videoId)
+                }
+                onFeedback("Removed \"${track.title}\" from playlist")
+                onRemoved()
+            } catch (err: Exception) {
+                onFeedback(err.localizedMessage ?: "Couldn't remove track from playlist")
+            }
+        }
+    }
+
+    fun deletePlaylist(
+        playlistId: String,
+        onFeedback: (String) -> Unit = {},
+        onComplete: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (repository.isSignedIn()) {
+                        runCatching { repository.deletePlaylist(playlistId) }
+                    }
+                    downloadManager.deletePlaylistDownloads(playlistId)
+                }
+                onFeedback("Deleted playlist")
+                onComplete()
+            } catch (err: Exception) {
+                onFeedback(err.localizedMessage ?: "Couldn't delete playlist")
+            }
+        }
+    }
+
+    fun downloadPlaylist(
+        playlistId: String,
+        playlistTitle: String = "Playlist",
+        tracks: List<Track>,
+        onFeedback: (String) -> Unit,
+    ) {
+        if (tracks.isEmpty()) {
+            onFeedback("No tracks to download in this playlist")
+            return
+        }
+        onFeedback("Downloading playlist \"$playlistTitle\" for offline playback…")
+        downloadManager.downloadPlaylist(
+            playlistId = playlistId,
+            playlistTitle = playlistTitle,
+            tracks = tracks,
+            onComplete = { successCount, failedCount ->
+                val summary = if (failedCount == 0) {
+                    "Downloaded $successCount tracks for \"$playlistTitle\""
+                } else {
+                    "Downloaded $successCount tracks ($failedCount failed)"
+                }
+                onFeedback(summary)
+            }
+        )
+    }
+
     fun loadLyricsForTrack(videoId: String) {
         val current = _lyricsState.value
         if (current is LyricsUiState.Loaded && current.videoId == videoId) return
@@ -807,6 +983,8 @@ class StorageViewModel : ViewModel() {
     private val storageStore = app.storageStore
 
     val downloadedTracks: StateFlow<List<DownloadedTrack>> = downloadManager.downloadedTracks
+    val downloadedPlaylists: StateFlow<List<DownloadedPlaylistFolder>> = downloadManager.downloadedPlaylists
+    val singleDownloadedTracks: StateFlow<List<DownloadedTrack>> = downloadManager.singleDownloadedTracks
     val totalDownloadedBytes: StateFlow<Long> = downloadManager.totalDownloadedBytes
     val downloadOverWifiOnly: StateFlow<Boolean> = storageStore.downloadOverWifiOnlyFlow
         .stateIn(
