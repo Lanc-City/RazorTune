@@ -15,9 +15,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.core.graphics.ColorUtils
 import com.example.model.ArtworkPaletteColors
 import com.example.model.DarkThemeMode
+import com.example.model.NowPlayingStyle
+import com.example.model.SurfaceBackgroundStyle
 import com.example.model.ThemeSettings
 
 private val RazorTuneDarkColorScheme = darkColorScheme(
@@ -100,18 +103,28 @@ fun RazorTuneTheme(
     }
 
     val artworkTintedScheme = if (settings.dynamicArtworkTheme && artworkColors != null) {
-        applyArtworkPalette(baseScheme, artworkColors, isDark)
+        applyArtworkPalette(
+            base = baseScheme,
+            palette = artworkColors,
+            isDark = isDark,
+            isFullScreenStyle = settings.nowPlayingStyle == NowPlayingStyle.EDITORIAL_MAGAZINE,
+            glassIntensity = settings.glassIntensity,
+        )
     } else {
         baseScheme
     }
 
-    val finalScheme = if (isDark && settings.pureBlack) {
+    val usesLiquidGlassSurface = settings.liquidGlass ||
+            settings.miniPlayerBackgroundStyle == SurfaceBackgroundStyle.LIQUID_GLASS ||
+            settings.navBarBackgroundStyle == SurfaceBackgroundStyle.LIQUID_GLASS
+
+    val finalScheme = if (isDark && settings.pureBlack && artworkColors == null) {
         artworkTintedScheme.copy(
             background = Color.Black,
             surface = Color.Black,
             surfaceContainerLowest = Color.Black,
-            surfaceContainerLow = Color(0xFF070709),
-            surfaceContainer = Color(0xFF0D0E12),
+            surfaceContainerLow = if (usesLiquidGlassSurface) Color(0xFF0A0B0F) else Color(0xFF070709),
+            surfaceContainer = if (usesLiquidGlassSurface) Color(0xFF12141B) else Color(0xFF0D0E12),
             surfaceContainerHigh = Color(0xFF14161C),
             surfaceContainerHighest = Color(0xFF1B1E26),
         )
@@ -131,6 +144,8 @@ private fun applyArtworkPalette(
     base: ColorScheme,
     palette: ArtworkPaletteColors,
     isDark: Boolean,
+    isFullScreenStyle: Boolean,
+    glassIntensity: Float,
 ): ColorScheme {
     val primary = tunedAccentColor(palette.primaryArgb, isDark)
     val onPrimary = if (ColorUtils.calculateLuminance(colorInt(primary)) > 0.42) {
@@ -159,30 +174,57 @@ private fun applyArtworkPalette(
     }
 
     val tertiary = tunedAccentColor(palette.tertiaryArgb, isDark)
+    val glassBoost = glassIntensity.coerceIn(0f, 1f) * 0.06f
+    val fullScreenScale = if (isFullScreenStyle) 0.85f else 1f
+
     val surfaceTintColor = if (isDark) {
-        Color(ColorUtils.blendARGB(0xFF101218.toInt(), palette.darkAccentArgb, 0.14f))
+        Color(
+            ColorUtils.blendARGB(
+                0xFF14151C.toInt(),
+                palette.darkAccentArgb,
+                ((0.24f + glassBoost) * fullScreenScale).coerceIn(0.10f, 0.36f),
+            ),
+        )
     } else {
-        Color(ColorUtils.blendARGB(0xFFFAF9FC.toInt(), palette.primaryArgb, 0.05f))
+        Color(
+            ColorUtils.blendARGB(
+                0xFFFAF9FC.toInt(),
+                palette.primaryArgb,
+                ((0.08f + glassBoost * 0.5f) * fullScreenScale).coerceIn(0.03f, 0.14f),
+            ),
+        )
     }
     val surfaceLow = if (isDark) {
-        Color(ColorUtils.blendARGB(0xFF141720.toInt(), palette.darkAccentArgb, 0.16f))
+        Color(
+            ColorUtils.blendARGB(
+                0xFF181A23.toInt(),
+                palette.darkAccentArgb,
+                ((0.28f + glassBoost) * lerp(0.88f, 1f, fullScreenScale)).coerceIn(0.12f, 0.40f),
+            ),
+        )
     } else {
-        Color(ColorUtils.blendARGB(0xFFF3F4F8.toInt(), palette.primaryArgb, 0.06f))
+        Color(
+            ColorUtils.blendARGB(
+                0xFFF3F4F8.toInt(),
+                palette.primaryArgb,
+                0.09f,
+            ),
+        )
     }
     val surfaceContainer = if (isDark) {
-        Color(ColorUtils.blendARGB(0xFF1A1E29.toInt(), palette.darkAccentArgb, 0.18f))
+        Color(ColorUtils.blendARGB(0xFF1E212E.toInt(), palette.darkAccentArgb, 0.30f))
     } else {
-        Color(ColorUtils.blendARGB(0xFFECEEF4.toInt(), palette.primaryArgb, 0.08f))
+        Color(ColorUtils.blendARGB(0xFFECEEF4.toInt(), palette.primaryArgb, 0.11f))
     }
     val surfaceHigh = if (isDark) {
-        Color(ColorUtils.blendARGB(0xFF212634.toInt(), palette.darkAccentArgb, 0.22f))
+        Color(ColorUtils.blendARGB(0xFF252A3A.toInt(), palette.darkAccentArgb, 0.34f))
     } else {
-        Color(ColorUtils.blendARGB(0xFFE5E8F0.toInt(), palette.primaryArgb, 0.10f))
+        Color(ColorUtils.blendARGB(0xFFE5E8F0.toInt(), palette.primaryArgb, 0.14f))
     }
     val surfaceHighest = if (isDark) {
-        Color(ColorUtils.blendARGB(0xFF292F40.toInt(), palette.darkAccentArgb, 0.25f))
+        Color(ColorUtils.blendARGB(0xFF2E3447.toInt(), palette.darkAccentArgb, 0.38f))
     } else {
-        Color(ColorUtils.blendARGB(0xFFDFE2EC.toInt(), palette.primaryArgb, 0.12f))
+        Color(ColorUtils.blendARGB(0xFFDFE2EC.toInt(), palette.primaryArgb, 0.16f))
     }
 
     return base.copy(
@@ -208,7 +250,7 @@ private fun applyArtworkPalette(
 private fun tunedAccentColor(@ColorInt argb: Int, isDark: Boolean): Color {
     val hsl = FloatArray(3)
     ColorUtils.colorToHSL(argb, hsl)
-    hsl[1] = hsl[1].coerceIn(0.45f, 0.88f)
+    hsl[1] = hsl[1].coerceIn(0.50f, 0.90f)
     hsl[2] = if (isDark) hsl[2].coerceIn(0.62f, 0.78f) else hsl[2].coerceIn(0.32f, 0.48f)
     return Color(ColorUtils.HSLToColor(hsl))
 }
@@ -216,8 +258,8 @@ private fun tunedAccentColor(@ColorInt argb: Int, isDark: Boolean): Color {
 private fun tunedContainerColor(@ColorInt argb: Int, isDark: Boolean): Color {
     val hsl = FloatArray(3)
     ColorUtils.colorToHSL(argb, hsl)
-    hsl[1] = hsl[1].coerceIn(0.32f, 0.72f)
-    hsl[2] = if (isDark) 0.24f else 0.88f
+    hsl[1] = hsl[1].coerceIn(0.36f, 0.76f)
+    hsl[2] = if (isDark) 0.25f else 0.88f
     return Color(ColorUtils.HSLToColor(hsl))
 }
 

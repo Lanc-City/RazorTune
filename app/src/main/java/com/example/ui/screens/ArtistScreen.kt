@@ -161,7 +161,7 @@ fun ArtistScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("artist_detail_list"),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 144.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         item(key = "artist_header") {

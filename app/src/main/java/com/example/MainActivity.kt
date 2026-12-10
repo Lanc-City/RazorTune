@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -17,52 +16,33 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,15 +54,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -101,24 +75,29 @@ import com.example.data.OfflineDownloadManager
 import com.example.model.DarkThemeMode
 import com.example.model.DownloadStatus
 import com.example.model.HomeMoodChip
-import com.example.model.NavBarStyle
+import com.example.model.PlaylistSummary
 import com.example.model.SearchFilterOption
 import com.example.model.Track
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.BottomNavTabItem
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.NowPlayingSheet
+import com.example.ui.components.RazorTuneBottomNavBar
 import com.example.ui.components.TrackActionsSheet
 import com.example.ui.components.TrackDetailsDialog
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AccountScreen
+import com.example.ui.screens.AppearanceSettingsScreen
 import com.example.ui.screens.ArtistScreen
 import com.example.ui.screens.AudioEffectsScreen
 import com.example.ui.screens.BatteryPerformanceScreen
-import com.example.ui.screens.LookAndFeelScreen
+import com.example.ui.screens.DedicatedSearchScreen
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.PlaybackSettingsScreen
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.PlaylistsScreen
-import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.screens.StorageScreen
@@ -126,6 +105,7 @@ import com.example.ui.theme.RazorTuneTheme
 import com.example.ui.viewmodel.AccountViewModel
 import com.example.ui.viewmodel.ArtistDetailViewModel
 import com.example.ui.viewmodel.AudioEffectsViewModel
+import com.example.ui.viewmodel.HistoryViewModel
 import com.example.ui.viewmodel.PerformanceViewModel
 import com.example.ui.viewmodel.PlaylistDetailViewModel
 import com.example.ui.viewmodel.PlaylistsUiState
@@ -137,8 +117,9 @@ import com.example.ui.viewmodel.ThemeViewModel
 import com.example.ui.viewmodel.TrackActionsViewModel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import com.example.model.PlaylistSummary
-import com.example.model.SearchBarStyle
+
+@Serializable
+data object HomeRoute
 
 @Serializable
 data object SearchRoute
@@ -153,6 +134,9 @@ data object SettingsRoute
 data object LookAndFeelRoute
 
 @Serializable
+data object PlaybackSettingsRoute
+
+@Serializable
 data object AccountRoute
 
 @Serializable
@@ -160,6 +144,9 @@ data object StorageRoute
 
 @Serializable
 data object StatsRoute
+
+@Serializable
+data object HistoryRoute
 
 @Serializable
 data object BatteryPerformanceRoute
@@ -185,8 +172,8 @@ data class ArtistRoute(
 private data class TopLevelTab(
     val route: Any,
     val labelRes: Int,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val selectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    val unselectedIcon: androidx.compose.ui.graphics.vector.ImageVector,
     val testTag: String,
 )
 
@@ -259,7 +246,6 @@ fun RazorTuneApp(
     val performanceSettings by performanceViewModel.settings.collectAsStateWithLifecycle()
     val audioEffectsSettings by audioEffectsViewModel.settings.collectAsStateWithLifecycle()
 
-    // In-App Update Checker state
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
 
     LaunchedEffect(Unit) {
@@ -277,10 +263,10 @@ fun RazorTuneApp(
         context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     }
     var isSystemPowerSaveMode by remember {
-        mutableStateOf(powerManager?.isPowerSaveMode ?: false)
+        mutableStateOf<Boolean>(powerManager?.isPowerSaveMode ?: false)
     }
     var isUnrestrictedBattery by remember {
-        mutableStateOf(powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false)
+        mutableStateOf<Boolean>(powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false)
     }
     DisposableEffect(lifecycleOwner, context, powerManager) {
         fun refreshPowerFlags() {
@@ -311,7 +297,7 @@ fun RazorTuneApp(
     val reduceVisualEffects = performanceSettings.reduceVisualEffects ||
             (performanceSettings.autoReduceOnLowBattery && isSystemPowerSaveMode)
 
-    val downloadStates by trackActionsViewModel.downloadStates.collectAsStateWithLifecycle()
+    val downloadStates: Map<String, DownloadStatus> by trackActionsViewModel.downloadStates.collectAsStateWithLifecycle()
     val downloadedTracks by storageViewModel.downloadedTracks.collectAsStateWithLifecycle()
     val downloadedPlaylists by storageViewModel.downloadedPlaylists.collectAsStateWithLifecycle()
     val singleDownloadedTracks by storageViewModel.singleDownloadedTracks.collectAsStateWithLifecycle()
@@ -333,7 +319,7 @@ fun RazorTuneApp(
     var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
     var detailsTrack by remember { mutableStateOf<Track?>(null) }
 
-    val snackbarHostState = remember { SnackbarHostState() }
+    val messageHostState = remember { androidx.compose.material3.SnackbarHostState() }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -341,7 +327,7 @@ fun RazorTuneApp(
 
     fun showFeedback(message: String) {
         coroutineScope.launch {
-            snackbarHostState.showSnackbar(message)
+            messageHostState.showSnackbar(message)
         }
     }
 
@@ -382,13 +368,13 @@ fun RazorTuneApp(
 
     LaunchedEffect(playbackState.errorMessage) {
         val error = playbackState.errorMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(error)
+        messageHostState.showSnackbar(error)
         playbackController.clearError()
     }
 
     LaunchedEffect(accountState.statusMessage) {
         val message = accountState.statusMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
+        messageHostState.showSnackbar(message)
         accountViewModel.clearStatusMessage()
     }
 
@@ -402,11 +388,18 @@ fun RazorTuneApp(
     val tabs = remember {
         listOf(
             TopLevelTab(
-                route = SearchRoute,
+                route = HomeRoute,
                 labelRes = R.string.nav_home,
                 selectedIcon = Icons.Rounded.Home,
                 unselectedIcon = Icons.Outlined.Home,
                 testTag = "nav_tab_home",
+            ),
+            TopLevelTab(
+                route = SearchRoute,
+                labelRes = R.string.nav_search,
+                selectedIcon = Icons.Rounded.Search,
+                unselectedIcon = Icons.Outlined.Search,
+                testTag = "nav_tab_search",
             ),
             TopLevelTab(
                 route = PlaylistsRoute,
@@ -422,6 +415,7 @@ fun RazorTuneApp(
     val currentDestination = navBackStackEntry?.destination
     val isInSettingsFlow = currentDestination?.hasRoute<SettingsRoute>() == true ||
             currentDestination?.hasRoute<LookAndFeelRoute>() == true ||
+            currentDestination?.hasRoute<PlaybackSettingsRoute>() == true ||
             currentDestination?.hasRoute<AccountRoute>() == true ||
             currentDestination?.hasRoute<StorageRoute>() == true ||
             currentDestination?.hasRoute<StatsRoute>() == true ||
@@ -441,138 +435,95 @@ fun RazorTuneApp(
 
     val liquidGlass = themeSettings.liquidGlass
     val glassT = themeSettings.glassIntensity.coerceIn(0f, 1f)
+    val screenBackground = if (themeSettings.pureBlack) Color(0xFF000000) else MaterialTheme.colorScheme.background
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        val useRail = false
-
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(screenBackground),
+    ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            containerColor = screenBackground,
+            snackbarHost = { androidx.compose.material3.SnackbarHost(hostState = messageHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (!useRail) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (isInSettingsFlow) {
-                                    Modifier.navigationBarsPadding()
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        MiniPlayerBar(
-                            playbackState = playbackState,
-                            liquidGlass = liquidGlass,
-                            glassIntensity = glassT,
-                            playerDesignStyle = themeSettings.playerDesignStyle,
-                            miniPlayerStyle = themeSettings.miniPlayerStyle,
-                            cornerRadiusDp = themeSettings.miniPlayerCornerRadiusDp,
-                            thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
-                            showLike = themeSettings.miniPlayerShowLike,
-                            showPrevious = themeSettings.miniPlayerShowPrevious,
-                            swipeToSkip = themeSettings.miniPlayerSwipeToSkip,
-                            isLiked = playbackState.currentTrack?.videoId in likedVideoIds,
-                            onExpand = { showNowPlayingSheet = true },
-                            onTogglePlayPause = { playbackController.togglePlayPause() },
-                            onSkipNext = { playbackController.skipToNext() },
-                            onSkipPrevious = { playbackController.skipToPrevious() },
-                            onToggleLike = {
-                                playbackState.currentTrack?.let { trackActionsViewModel.toggleLike(it, ::showFeedback) }
-                            },
-                        )
-
-                        if (!isInSettingsFlow) {
-                            RazorTuneBottomNavBar(
-                                navBarStyle = themeSettings.navBarStyle,
-                                liquidGlass = liquidGlass,
-                                glassIntensity = glassT,
-                                tabs = tabs,
-                                currentDestination = currentDestination,
-                                onSelectTab = ::navigateToTab,
-                                onOpenQuickStats = { navController.navigate(StatsRoute) },
-                            )
-                        }
-                    }
-                }
-            },
         ) { innerPadding ->
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .background(screenBackground)
+                    .padding(top = innerPadding.calculateTopPadding())
                     .windowInsetsPadding(WindowInsets.statusBars),
             ) {
-                if (useRail && !isInSettingsFlow) {
-                    NavigationRail(
-                        containerColor = if (liquidGlass) {
-                            MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                                alpha = lerp(0.95f, 0.44f, glassT),
-                            )
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        modifier = Modifier.fillMaxHeight(),
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = when (tab.route) {
-                                is SearchRoute -> currentDestination?.hasRoute<SearchRoute>() == true
-                                is PlaylistsRoute ->
-                                    currentDestination?.hasRoute<PlaylistsRoute>() == true ||
-                                            currentDestination?.hasRoute<PlaylistDetailRoute>() == true
-                                else -> false
-                            }
-                            val label = stringResource(tab.labelRes)
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = label,
-                                    )
-                                },
-                                label = { Text(text = label) },
-                                modifier = Modifier.testTag(tab.testTag),
-                            )
-                        }
-                    }
-                }
-
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         NavHost(
                             navController = navController,
-                            startDestination = SearchRoute,
+                            startDestination = HomeRoute,
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            composable<SearchRoute> {
-                                val query by searchViewModel.query.collectAsStateWithLifecycle()
-                                val selectedFilter by searchViewModel.selectedFilter.collectAsStateWithLifecycle()
-                                val uiState by searchViewModel.uiState.collectAsStateWithLifecycle()
+                            composable<HomeRoute> {
                                 val homeState by searchViewModel.homeState.collectAsStateWithLifecycle()
                                 val moodChips by searchViewModel.moodChips.collectAsStateWithLifecycle()
                                 val selectedMood by searchViewModel.selectedMood.collectAsStateWithLifecycle()
                                 val isLoadingMood by searchViewModel.isLoadingMood.collectAsStateWithLifecycle()
 
-                                SearchScreen(
-                                    query = query,
-                                    selectedFilter = selectedFilter,
-                                    uiState = uiState,
+                                HomeScreen(
                                     homeState = homeState,
                                     currentTrackId = playbackState.currentTrack?.videoId,
                                     thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
                                     contentLayoutStyle = themeSettings.contentLayoutStyle,
-                                    searchBarStyle = themeSettings.searchBarStyle,
+                                    downloadStates = downloadStates,
+                                    onRefreshHome = { searchViewModel.refreshHome() },
+                                    onOpenStats = { navController.navigate(StatsRoute) },
+                                    onOpenSettings = { navController.navigate(SettingsRoute) },
+                                    onOpenAccount = { navController.navigate(AccountRoute) },
+                                    onPlayTrack = { track: Track, queue: List<Track> -> playSingleWithQueue(track, queue) },
+                                    onOpenPlaylistOrAlbum = { id: String, title: String ->
+                                        navController.navigate(PlaylistDetailRoute(id, title))
+                                    },
+                                    onOpenArtist = { artistId: String, artistName: String ->
+                                        navController.navigate(ArtistRoute(artistId, artistName))
+                                    },
+                                    moodChips = moodChips,
+                                    selectedMood = selectedMood,
+                                    isLoadingMood = isLoadingMood,
+                                    onSelectMoodChip = { chip: HomeMoodChip -> searchViewModel.selectMoodChip(chip) },
+                                    onOpenTrackMenu = { track: Track -> menuTrack = track },
+                                    onUnpinSpeedDial = { videoId -> searchViewModel.unpinSpeedDialTrack(videoId) },
+                                    onLoadMoreHome = { searchViewModel.loadMoreHome() },
+                                    accountAvatarUrl = accountState.accountAvatarUrl ?: accountState.accountInfo?.thumbnailUrl,
+                                )
+                            }
+
+                            composable<SearchRoute> {
+                                val query by searchViewModel.query.collectAsStateWithLifecycle()
+                                val selectedFilter by searchViewModel.selectedFilter.collectAsStateWithLifecycle()
+                                val uiState by searchViewModel.uiState.collectAsStateWithLifecycle()
+                                val recentQueries by searchViewModel.recentQueries.collectAsStateWithLifecycle()
+                                val recentItems by searchViewModel.recentItems.collectAsStateWithLifecycle()
+
+                                DedicatedSearchScreen(
+                                    query = query,
+                                    selectedFilter = selectedFilter,
+                                    uiState = uiState,
+                                    recentQueries = recentQueries,
+                                    recentItems = recentItems,
+                                    currentTrackId = playbackState.currentTrack?.videoId,
+                                    thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
+                                    contentLayoutStyle = themeSettings.contentLayoutStyle,
                                     downloadStates = downloadStates,
                                     onQueryChange = { q: String -> searchViewModel.onQueryChange(q) },
                                     onSelectFilter = { f: SearchFilterOption -> searchViewModel.selectFilter(f) },
                                     onSubmitSearch = { searchViewModel.submitSearch() },
-                                    onRefreshHome = { searchViewModel.refreshHome() },
+                                    onRemoveQuery = { q -> searchViewModel.removeRecentQuery(q) },
+                                    onClearQueries = { searchViewModel.clearRecentQueries() },
+                                    onRemoveRecentItem = { id -> searchViewModel.removeRecentItem(id) },
+                                    onClearRecentItems = { searchViewModel.clearRecentItems() },
+                                    onAddRecentItem = { item -> searchViewModel.addRecentItem(item) },
                                     onOpenStats = { navController.navigate(StatsRoute) },
                                     onOpenSettings = { navController.navigate(SettingsRoute) },
+                                    onOpenAccount = { navController.navigate(AccountRoute) },
                                     onPlayTrack = { track: Track, queue: List<Track> -> playSingleWithQueue(track, queue) },
                                     onOpenPlaylistOrAlbum = { id: String, title: String ->
                                         navController.navigate(PlaylistDetailRoute(id, title))
@@ -581,10 +532,6 @@ fun RazorTuneApp(
                                         navController.navigate(ArtistRoute(artistId, artistName))
                                     },
                                     onLoadMore = { searchViewModel.loadMoreResults() },
-                                    moodChips = moodChips,
-                                    selectedMood = selectedMood,
-                                    isLoadingMood = isLoadingMood,
-                                    onSelectMoodChip = { chip: HomeMoodChip -> searchViewModel.selectMoodChip(chip) },
                                     onOpenTrackMenu = { track: Track -> menuTrack = track },
                                 )
                             }
@@ -604,6 +551,13 @@ fun RazorTuneApp(
                                     onOpenPlaylist = { playlist ->
                                         navController.navigate(
                                             PlaylistDetailRoute(playlist.id, playlist.title),
+                                        )
+                                    },
+                                    onCreatePlaylist = { title ->
+                                        playlistsViewModel.createPlaylist(
+                                            title = title,
+                                            onFeedback = ::showFeedback,
+                                            onComplete = { playlistsViewModel.refresh() },
                                         )
                                     },
                                     onDeletePlaylist = { playlist ->
@@ -722,12 +676,14 @@ fun RazorTuneApp(
                                     onBack = { navController.popBackStack() },
                                     onOpenAccountAndSync = { navController.navigate(AccountRoute) },
                                     onOpenLookAndFeel = { navController.navigate(LookAndFeelRoute) },
+                                    onOpenPlaybackSettings = { navController.navigate(PlaybackSettingsRoute) },
                                     onToggleCustomDns = { enabled: Boolean ->
                                         themeViewModel.setCustomDnsEnabled(enabled)
                                         showFeedback(if (enabled) "Cloudflare DoH Enabled" else "Cloudflare DoH Disabled")
                                     },
                                     onOpenStorage = { navController.navigate(StorageRoute) },
                                     onOpenStats = { navController.navigate(StatsRoute) },
+                                    onOpenHistory = { navController.navigate(HistoryRoute) },
                                     onOpenBatteryPerformance = { navController.navigate(BatteryPerformanceRoute) },
                                     onOpenAudioEffects = { navController.navigate(AudioEffectsRoute) },
                                     onOpenAbout = { navController.navigate(AboutRoute) },
@@ -773,8 +729,35 @@ fun RazorTuneApp(
                                 )
                             }
 
+                            composable<HistoryRoute> { backStackEntry ->
+                                val historyViewModel: HistoryViewModel = viewModel(
+                                    viewModelStoreOwner = backStackEntry,
+                                )
+                                val historyUiState by historyViewModel.uiState.collectAsStateWithLifecycle()
+
+                                HistoryScreen(
+                                    uiState = historyUiState,
+                                    thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
+                                    onBack = { navController.popBackStack() },
+                                    onSearchQueryChange = { query -> historyViewModel.onSearchQueryChange(query) },
+                                    onSortOrderChange = { order -> historyViewModel.onSortOrderChange(order) },
+                                    onPlayTrack = { track -> playSingleWithQueue(track, listOf(track)) },
+                                    onPlayNext = { track -> playbackController.addToQueue(track) },
+                                    onAddToQueue = { track -> playbackController.addToQueue(track) },
+                                    onDownloadTrack = { track ->
+                                        RazorTuneApplication.instance.downloadManager.downloadTrack(track) { }
+                                    },
+                                    onDeleteEntry = { timestamp -> historyViewModel.deleteHistoryEntry(timestamp) },
+                                    onClearHistory = {
+                                        historyViewModel.clearHistory()
+                                        showFeedback("Cleared listening history")
+                                    },
+                                    onShowFeedback = ::showFeedback,
+                                )
+                            }
+
                             composable<LookAndFeelRoute> {
-                                LookAndFeelScreen(
+                                AppearanceSettingsScreen(
                                     settings = themeSettings,
                                     onBack = { navController.popBackStack() },
                                     onSetDynamicArtworkTheme = { b -> themeViewModel.setDynamicArtworkTheme(b) },
@@ -783,21 +766,33 @@ fun RazorTuneApp(
                                     onSetPlayerBackgroundStyle = { style -> themeViewModel.setPlayerBackgroundStyle(style) },
                                     onSetLiquidGlass = { b -> themeViewModel.setLiquidGlass(b) },
                                     onSetGlassIntensity = { intensity -> themeViewModel.setGlassIntensity(intensity) },
-                                    onSetPlayerButtonsLayout = { layout -> themeViewModel.setPlayerButtonsLayout(layout) },
                                     onSetNowPlayingStyle = { style -> themeViewModel.setNowPlayingStyle(style) },
-                                    onSetPlayerDesignStyle = { style -> themeViewModel.setPlayerDesignStyle(style) },
                                     onSetPlayerSliderStyle = { style -> themeViewModel.setPlayerSliderStyle(style) },
                                     onSetMiniPlayerStyle = { style -> themeViewModel.setMiniPlayerStyle(style) },
+                                    onSetMiniPlayerBackgroundStyle = { style -> themeViewModel.setMiniPlayerBackgroundStyle(style) },
                                     onSetNavBarStyle = { style -> themeViewModel.setNavBarStyle(style) },
+                                    onSetNavBarBackgroundStyle = { style -> themeViewModel.setNavBarBackgroundStyle(style) },
                                     onSetContentLayoutStyle = { style -> themeViewModel.setContentLayoutStyle(style) },
                                     onSetMiniPlayerCornerRadiusDp = { r -> themeViewModel.setMiniPlayerCornerRadiusDp(r) },
                                     onSetMiniPlayerShowLike = { b -> themeViewModel.setMiniPlayerShowLike(b) },
                                     onSetMiniPlayerShowPrevious = { b -> themeViewModel.setMiniPlayerShowPrevious(b) },
                                     onSetMiniPlayerSwipeToSkip = { b -> themeViewModel.setMiniPlayerSwipeToSkip(b) },
+                                    onSetEnableSwipeToChangeSong = { b -> themeViewModel.setEnableSwipeToChangeSong(b) },
+                                    onSetMiniPlayerSwipeSensitivity = { s -> themeViewModel.setMiniPlayerSwipeSensitivity(s) },
                                     onSetThumbnailCornerRadius = { r -> themeViewModel.setThumbnailCornerRadius(r) },
                                     onSetShowSpectralVisualizer = { b -> themeViewModel.setShowSpectralVisualizer(b) },
                                     onSetVisualizerStyle = { style -> themeViewModel.setVisualizerStyle(style) },
-                                    onSetSearchBarStyle = { style -> themeViewModel.setSearchBarStyle(style) },
+                                )
+                            }
+
+                            composable<PlaybackSettingsRoute> {
+                                PlaybackSettingsScreen(
+                                    settings = performanceSettings,
+                                    onBack = { navController.popBackStack() },
+                                    onSetAutoplayEnabled = { b -> performanceViewModel.setAutoplayEnabled(b) },
+                                    onSetAudioQuality = { mode -> performanceViewModel.setAudioQuality(mode) },
+                                    onSetSkipSilence = { b -> performanceViewModel.setSkipSilence(b) },
+                                    onSetPreloadNextTrack = { b -> performanceViewModel.setPreloadNextTrack(b) },
                                 )
                             }
 
@@ -813,6 +808,7 @@ fun RazorTuneApp(
                                     },
                                     onSignOut = accountViewModel::signOut,
                                     onBrowsePlaylists = { navigateToTab(PlaylistsRoute) },
+                                    onOpenHistory = { navController.navigate(HistoryRoute) },
                                 )
                             }
 
@@ -846,9 +842,6 @@ fun RazorTuneApp(
                                 BatteryPerformanceScreen(
                                     settings = performanceSettings,
                                     onBack = { navController.popBackStack() },
-                                    onSetAudioQuality = { q -> performanceViewModel.setAudioQuality(q) },
-                                    onSetSkipSilence = { b -> performanceViewModel.setSkipSilence(b) },
-                                    onSetPreloadNextTrack = { b -> performanceViewModel.setPreloadNextTrack(b) },
                                     onSetReduceVisualEffects = { b -> performanceViewModel.setReduceVisualEffects(b) },
                                     onSetAutoReduceOnLowBattery = { b -> performanceViewModel.setAutoReduceOnLowBattery(b) },
                                 )
@@ -889,36 +882,81 @@ fun RazorTuneApp(
                             }
                         }
                     }
-
-                    if (useRail) {
-                        MiniPlayerBar(
-                            playbackState = playbackState,
-                            liquidGlass = liquidGlass,
-                            glassIntensity = glassT,
-                            playerDesignStyle = themeSettings.playerDesignStyle,
-                            miniPlayerStyle = themeSettings.miniPlayerStyle,
-                            cornerRadiusDp = themeSettings.miniPlayerCornerRadiusDp,
-                            thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
-                            showLike = themeSettings.miniPlayerShowLike,
-                            showPrevious = themeSettings.miniPlayerShowPrevious,
-                            swipeToSkip = themeSettings.miniPlayerSwipeToSkip,
-                            isLiked = playbackState.currentTrack?.videoId in likedVideoIds,
-                            onExpand = { showNowPlayingSheet = true },
-                            onTogglePlayPause = { playbackController.togglePlayPause() },
-                            onSkipNext = { playbackController.skipToNext() },
-                            onSkipPrevious = { playbackController.skipToPrevious() },
-                            onToggleLike = {
-                                playbackState.currentTrack?.let { trackActionsViewModel.toggleLike(it, ::showFeedback) }
-                            },
-                            modifier = Modifier.navigationBarsPadding(),
-                        )
-                    }
                 }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .then(
+                    if (isInSettingsFlow) {
+                        Modifier.navigationBarsPadding()
+                    } else {
+                        Modifier
+                    },
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            MiniPlayerBar(
+                playbackState = playbackState,
+                liquidGlass = liquidGlass,
+                glassIntensity = glassT,
+                miniPlayerStyle = themeSettings.miniPlayerStyle,
+                backgroundStyle = themeSettings.miniPlayerBackgroundStyle,
+                cornerRadiusDp = themeSettings.miniPlayerCornerRadiusDp,
+                thumbnailCornerRadius = themeSettings.thumbnailCornerRadius,
+                showLike = themeSettings.miniPlayerShowLike,
+                showPrevious = themeSettings.miniPlayerShowPrevious,
+                swipeToSkip = themeSettings.miniPlayerSwipeToSkip,
+                swipeSensitivity = themeSettings.miniPlayerSwipeSensitivity,
+                isLiked = playbackState.currentTrack?.videoId in likedVideoIds,
+                onExpand = { showNowPlayingSheet = true },
+                onTogglePlayPause = { playbackController.togglePlayPause() },
+                onSkipNext = { playbackController.skipToNext() },
+                onSkipPrevious = { playbackController.skipToPrevious() },
+                onToggleLike = {
+                    playbackState.currentTrack?.let { trackActionsViewModel.toggleLike(it, ::showFeedback) }
+                },
+            )
+
+            if (!isInSettingsFlow) {
+                val navItems = tabs.map { tab ->
+                    val tabKey = when (tab.route) {
+                        is HomeRoute -> "home"
+                        is SearchRoute -> "search"
+                        is PlaylistsRoute -> "playlists"
+                        else -> tab.testTag
+                    }
+                    BottomNavTabItem(
+                        id = tabKey,
+                        label = stringResource(tab.labelRes),
+                        selectedIcon = tab.selectedIcon,
+                        unselectedIcon = tab.unselectedIcon,
+                        selected = isTabSelected(tab, currentDestination),
+                        testTag = tab.testTag,
+                    )
+                }
+
+                RazorTuneBottomNavBar(
+                    navBarStyle = themeSettings.navBarStyle,
+                    backgroundStyle = themeSettings.navBarBackgroundStyle,
+                    glassIntensity = glassT,
+                    pureBlack = themeSettings.pureBlack,
+                    tabs = navItems,
+                    onSelectTab = { id ->
+                        when (id) {
+                            "home" -> navigateToTab(HomeRoute)
+                            "search" -> navigateToTab(SearchRoute)
+                            "playlists" -> navigateToTab(PlaylistsRoute)
+                        }
+                    },
+                )
             }
         }
     }
 
-    // In-App Update Dialog UI
     updateInfo?.let { info ->
         AlertDialog(
             onDismissRequest = { updateInfo = null },
@@ -926,7 +964,7 @@ fun RazorTuneApp(
             text = { Text(info.releaseNotes) },
             confirmButton = {
                 Button(onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+                    val intent = Intent(Intent.ACTION_VIEW, info.downloadUrl.toUri())
                     context.startActivity(intent)
                 }) {
                     Text("Download Update")
@@ -936,7 +974,7 @@ fun RazorTuneApp(
                 TextButton(onClick = { updateInfo = null }) {
                     Text("Later")
                 }
-            }
+            },
         )
     }
 
@@ -981,10 +1019,7 @@ fun RazorTuneApp(
             onOpenMoreMenu = { menuTrack = currentTrack },
             onOpenQueueTrackMenu = { track -> menuTrack = track },
             onAddToPlaylist = { track, playlist ->
-                val playlistSummary = playlist as? PlaylistSummary
-                if (playlistSummary != null) {
-                    trackActionsViewModel.addToPlaylist(playlistSummary, track, ::showFeedback)
-                }
+                trackActionsViewModel.addToPlaylist(playlist, track, ::showFeedback)
             },
             onCreatePlaylist = { playlistName ->
                 playlistsViewModel.createPlaylist(
@@ -1115,7 +1150,7 @@ fun RazorTuneApp(
                     onFeedback = ::showFeedback,
                 )
                 showCreatePlaylistForPicker = false
-            }
+            },
         )
     }
 
@@ -1133,438 +1168,10 @@ private fun isTabSelected(
     tab: TopLevelTab,
     currentDestination: androidx.navigation.NavDestination?,
 ): Boolean = when (tab.route) {
+    is HomeRoute -> currentDestination?.hasRoute<HomeRoute>() == true
     is SearchRoute -> currentDestination?.hasRoute<SearchRoute>() == true
     is PlaylistsRoute ->
         currentDestination?.hasRoute<PlaylistsRoute>() == true ||
                 currentDestination?.hasRoute<PlaylistDetailRoute>() == true
     else -> false
-}
-
-@Composable
-private fun RazorTuneBottomNavBar(
-    navBarStyle: NavBarStyle,
-    liquidGlass: Boolean,
-    glassIntensity: Float,
-    tabs: List<TopLevelTab>,
-    currentDestination: androidx.navigation.NavDestination?,
-    onSelectTab: (Any) -> Unit,
-    onOpenQuickStats: () -> Unit,
-) {
-    val glassT = glassIntensity.coerceIn(0f, 1f)
-    val glassBorder = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = lerp(0.08f, 0.56f, glassT)),
-            Color.White.copy(alpha = lerp(0.02f, 0.16f, glassT)),
-        ),
-    )
-
-    when (navBarStyle) {
-        NavBarStyle.FLOATING_GLASS -> {
-            val navShape = RoundedCornerShape(26.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp),
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(navShape)
-                        .then(
-                            if (liquidGlass) {
-                                Modifier
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.White.copy(alpha = lerp(0f, 0.14f, glassT)),
-                                                Color.Transparent,
-                                            ),
-                                        ),
-                                    )
-                                    .border(width = 1.dp, brush = glassBorder, shape = navShape)
-                            } else {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = navShape,
-                                )
-                            },
-                        ),
-                    color = if (liquidGlass) {
-                        MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                            alpha = lerp(0.95f, 0.42f, glassT),
-                        )
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    shape = navShape,
-                    shadowElevation = if (liquidGlass) (6f + 10f * glassT).dp else 4.dp,
-                ) {
-                    NavigationBar(
-                        containerColor = Color.Transparent,
-                        tonalElevation = 0.dp,
-                        windowInsets = WindowInsets(0, 0, 0, 0),
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = isTabSelected(tab, currentDestination)
-                            val label = stringResource(tab.labelRes)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { onSelectTab(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = label,
-                                    )
-                                },
-                                label = { Text(text = label) },
-                                modifier = Modifier.testTag(tab.testTag),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        NavBarStyle.ARCHIVE_PILL -> {
-            val pillShape = RoundedCornerShape(50.dp)
-            val surfaceColor = if (liquidGlass) {
-                MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                    alpha = lerp(0.95f, 0.48f, glassT),
-                )
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            }
-            val elevation = if (liquidGlass) (6f + 8f * glassT).dp else 4.dp
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    shape = pillShape,
-                    color = surfaceColor,
-                    shadowElevation = elevation,
-                    modifier = Modifier
-                        .clip(pillShape)
-                        .then(
-                            if (liquidGlass) {
-                                Modifier.border(width = 1.dp, brush = glassBorder, shape = pillShape)
-                            } else {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = pillShape,
-                                )
-                            },
-                        ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = isTabSelected(tab, currentDestination)
-                            val label = stringResource(tab.labelRes)
-                            Surface(
-                                shape = pillShape,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                                modifier = Modifier
-                                    .animateContentSize()
-                                    .heightIn(min = 44.dp)
-                                    .clip(pillShape)
-                                    .clickable { onSelectTab(tab.route) }
-                                    .testTag(tab.testTag),
-                            ) {
-                                if (selected) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = tab.selectedIcon,
-                                            contentDescription = label,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier.size(44.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = tab.unselectedIcon,
-                                            contentDescription = label,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = surfaceColor,
-                    shadowElevation = elevation,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .then(
-                            if (liquidGlass) {
-                                Modifier.border(width = 1.dp, brush = glassBorder, shape = CircleShape)
-                            } else {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = CircleShape,
-                                )
-                            },
-                        )
-                        .clickable(onClick = onOpenQuickStats)
-                        .testTag("nav_archive_stats_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.BarChart,
-                            contentDescription = "Listening Stats",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        }
-
-        NavBarStyle.COMPACT_PILL -> {
-            val pillShape = RoundedCornerShape(50.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 48.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = pillShape,
-                    color = if (liquidGlass) {
-                        MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                            alpha = lerp(0.95f, 0.44f, glassT),
-                        )
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    shadowElevation = if (liquidGlass) (6f + 8f * glassT).dp else 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(pillShape)
-                        .then(
-                            if (liquidGlass) {
-                                Modifier.border(width = 1.dp, brush = glassBorder, shape = pillShape)
-                            } else {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = pillShape,
-                                )
-                            },
-                        ),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = isTabSelected(tab, currentDestination)
-                            val label = stringResource(tab.labelRes)
-                            Surface(
-                                shape = pillShape,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clip(pillShape)
-                                    .clickable { onSelectTab(tab.route) }
-                                    .testTag(tab.testTag),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = label,
-                                        tint = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        NavBarStyle.DOCKED -> {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                NavigationBar(
-                    containerColor = if (liquidGlass) {
-                        MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                            alpha = lerp(0.96f, 0.56f, glassT),
-                        )
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    tonalElevation = 0.dp,
-                ) {
-                    tabs.forEach { tab ->
-                        val selected = isTabSelected(tab, currentDestination)
-                        val label = stringResource(tab.labelRes)
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { onSelectTab(tab.route) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = label,
-                                )
-                            },
-                            label = { Text(text = label) },
-                            modifier = Modifier.testTag(tab.testTag),
-                        )
-                    }
-                }
-            }
-        }
-
-        NavBarStyle.MINIMAL_ICONS -> {
-            val barShape = RoundedCornerShape(28.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 40.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = barShape,
-                    color = if (liquidGlass) {
-                        MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                            alpha = lerp(0.95f, 0.42f, glassT),
-                        )
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    shadowElevation = if (liquidGlass) (6f + 8f * glassT).dp else 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(barShape)
-                        .then(
-                            if (liquidGlass) {
-                                Modifier.border(width = 1.dp, brush = glassBorder, shape = barShape)
-                            } else {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = barShape,
-                                )
-                            },
-                        ),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = isTabSelected(tab, currentDestination)
-                            val label = stringResource(tab.labelRes)
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .clickable { onSelectTab(tab.route) }
-                                    .padding(horizontal = 20.dp, vertical = 6.dp)
-                                    .testTag(tab.testTag),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = label,
-                                        tint = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (selected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    Color.Transparent
-                                                },
-                                            ),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

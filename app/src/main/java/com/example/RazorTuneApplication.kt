@@ -11,6 +11,8 @@ import com.example.data.InnerTubeRepository
 import com.example.data.ListeningStatsStore
 import com.example.data.OfflineDownloadManager
 import com.example.data.PerformancePreferencesStore
+import com.example.data.SearchHistoryStore
+import com.example.data.SpeedDialStore
 import com.example.data.StoragePreferencesStore
 import com.example.data.ThemePreferencesStore
 import com.example.playback.PlaybackController
@@ -53,6 +55,10 @@ class RazorTuneApplication : Application(), ImageLoaderFactory {
 
     lateinit var playbackController: PlaybackController
         private set
+
+    val speedDialStore: SpeedDialStore by lazy { SpeedDialStore(this) }
+
+    val searchHistoryStore: SearchHistoryStore by lazy { SearchHistoryStore(this) }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

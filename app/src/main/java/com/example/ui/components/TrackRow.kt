@@ -63,37 +63,37 @@ fun TrackRow(
     val minRowHeight = when (contentLayoutStyle) {
         ContentLayoutStyle.COMPACT -> 48.dp
         ContentLayoutStyle.STANDARD -> 64.dp
-        ContentLayoutStyle.SHOWCASE -> 76.dp
+        ContentLayoutStyle.RAZORTUNE_EDITION -> 76.dp
     }
     val thumbSize = when (contentLayoutStyle) {
         ContentLayoutStyle.COMPACT -> 40.dp
         ContentLayoutStyle.STANDARD -> 52.dp
-        ContentLayoutStyle.SHOWCASE -> 60.dp
+        ContentLayoutStyle.RAZORTUNE_EDITION -> 60.dp
     }
     val horizontalPad = when (contentLayoutStyle) {
         ContentLayoutStyle.COMPACT -> 10.dp
         ContentLayoutStyle.STANDARD -> 12.dp
-        ContentLayoutStyle.SHOWCASE -> 14.dp
+        ContentLayoutStyle.RAZORTUNE_EDITION -> 14.dp
     }
     val verticalPad = when (contentLayoutStyle) {
         ContentLayoutStyle.COMPACT -> 4.dp
         ContentLayoutStyle.STANDARD -> 8.dp
-        ContentLayoutStyle.SHOWCASE -> 10.dp
+        ContentLayoutStyle.RAZORTUNE_EDITION -> 10.dp
     }
     val spacerWidth = when (contentLayoutStyle) {
         ContentLayoutStyle.COMPACT -> 10.dp
         ContentLayoutStyle.STANDARD -> 14.dp
-        ContentLayoutStyle.SHOWCASE -> 16.dp
+        ContentLayoutStyle.RAZORTUNE_EDITION -> 16.dp
     }
     val titleStyle = when (contentLayoutStyle) {
         ContentLayoutStyle.COMPACT -> MaterialTheme.typography.titleSmall
         ContentLayoutStyle.STANDARD -> MaterialTheme.typography.titleMedium
-        ContentLayoutStyle.SHOWCASE -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+        ContentLayoutStyle.RAZORTUNE_EDITION -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
     }
     val subtitleStyle = when (contentLayoutStyle) {
         ContentLayoutStyle.COMPACT -> MaterialTheme.typography.bodySmall
         ContentLayoutStyle.STANDARD -> MaterialTheme.typography.bodyMedium
-        ContentLayoutStyle.SHOWCASE -> MaterialTheme.typography.bodyMedium
+        ContentLayoutStyle.RAZORTUNE_EDITION -> MaterialTheme.typography.bodyMedium
     }
 
     Row(

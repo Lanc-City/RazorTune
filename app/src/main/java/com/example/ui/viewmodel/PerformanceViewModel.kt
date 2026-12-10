@@ -50,4 +50,10 @@ class PerformanceViewModel : ViewModel() {
             performanceStore.setAutoReduceOnLowBattery(enabled)
         }
     }
+
+    fun setAutoplayEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            performanceStore.setAutoplayEnabled(enabled)
+        }
+    }
 }

@@ -62,7 +62,7 @@ fun AboutScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .fillMaxSize()
+                .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -182,7 +182,7 @@ fun AboutScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(140.dp))
         }
     }
 }

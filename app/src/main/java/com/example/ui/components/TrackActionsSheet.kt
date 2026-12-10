@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,20 +48,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import com.example.RazorTuneApplication
 import com.example.model.DownloadStatus
 import com.example.model.PlaylistSummary
 import com.example.model.Track
 import com.example.ui.viewmodel.PlaylistsUiState
 import com.example.ui.viewmodel.TrackStreamDetailsUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,10 +86,18 @@ fun TrackActionsSheet(
     onShare: () -> Unit,
     onToggleLyrics: () -> Unit,
     onDetails: () -> Unit,
+    onPinToSpeedDial: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
     val cardShape = RoundedCornerShape(24.dp)
+    val handlePinToSpeedDial = onPinToSpeedDial ?: {
+        coroutineScope.launch(Dispatchers.IO) {
+            RazorTuneApplication.instance.speedDialStore.pinTrack(track)
+        }
+        Unit
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -240,6 +253,15 @@ fun TrackActionsSheet(
                         label = "Share",
                         testTag = "action_share",
                         onClick = { onDismiss(); onShare() },
+                    )
+                    ActionCardRow(
+                        icon = Icons.Rounded.PushPin,
+                        label = "Pin to Speed dial",
+                        testTag = "action_pin_speed_dial",
+                        onClick = {
+                            onDismiss()
+                            handlePinToSpeedDial()
+                        },
                     )
                     ActionCardRow(
                         icon = Icons.Rounded.Lyrics,

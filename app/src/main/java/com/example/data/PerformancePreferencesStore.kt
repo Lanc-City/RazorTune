@@ -38,6 +38,7 @@ data class PerformanceSettings(
     val preloadNextTrack: Boolean = true,
     val reduceVisualEffects: Boolean = false,
     val autoReduceOnLowBattery: Boolean = true,
+    val autoplayEnabled: Boolean = true,
 )
 
 private val Context.performanceDataStore by preferencesDataStore(name = "razortune_performance")
@@ -50,6 +51,7 @@ class PerformancePreferencesStore(private val context: Context) {
         val PRELOAD_NEXT_TRACK = booleanPreferencesKey("preload_next_track")
         val REDUCE_VISUAL_EFFECTS = booleanPreferencesKey("reduce_visual_effects")
         val AUTO_REDUCE_ON_LOW_BATTERY = booleanPreferencesKey("auto_reduce_on_low_battery")
+        val AUTOPLAY_ENABLED = booleanPreferencesKey("autoplay_enabled")
     }
 
     val settingsFlow: Flow<PerformanceSettings> = context.performanceDataStore.data.map { prefs ->
@@ -63,6 +65,7 @@ class PerformancePreferencesStore(private val context: Context) {
             preloadNextTrack = prefs[Keys.PRELOAD_NEXT_TRACK] ?: true,
             reduceVisualEffects = prefs[Keys.REDUCE_VISUAL_EFFECTS] ?: false,
             autoReduceOnLowBattery = prefs[Keys.AUTO_REDUCE_ON_LOW_BATTERY] ?: true,
+            autoplayEnabled = prefs[Keys.AUTOPLAY_ENABLED] ?: true,
         )
     }
 
@@ -93,6 +96,12 @@ class PerformancePreferencesStore(private val context: Context) {
     suspend fun setAutoReduceOnLowBattery(enabled: Boolean) {
         context.performanceDataStore.edit { prefs ->
             prefs[Keys.AUTO_REDUCE_ON_LOW_BATTERY] = enabled
+        }
+    }
+
+    suspend fun setAutoplayEnabled(enabled: Boolean) {
+        context.performanceDataStore.edit { prefs ->
+            prefs[Keys.AUTOPLAY_ENABLED] = enabled
         }
     }
 }

@@ -60,6 +60,24 @@ class PlaybackController(private val context: Context) {
     private val _shuffleModeEnabled = MutableStateFlow(false)
     val shuffleModeEnabled: StateFlow<Boolean> = _shuffleModeEnabled.asStateFlow()
 
+    private val _isVideoMode = MutableStateFlow(false)
+    val isVideoMode: StateFlow<Boolean> = _isVideoMode.asStateFlow()
+
+    fun setContentMode(isVideo: Boolean) {
+        if (_isVideoMode.value == isVideo) return
+        _isVideoMode.value = isVideo
+        mediaController?.let { controller ->
+            val currentPos = controller.currentPosition
+            val isPlaying = controller.isPlaying
+            val currentItem = controller.currentMediaItem
+            if (currentItem != null) {
+                controller.setMediaItem(currentItem, currentPos)
+                controller.prepare()
+                controller.playWhenReady = isPlaying
+            }
+        }
+    }
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var tickerJob: Job? = null
@@ -100,6 +118,8 @@ class PlaybackController(private val context: Context) {
         audioVisualizerManager.release()
     }
 
+    fun getPlayer(): Player? = mediaController
+
     fun isTrackLiked(videoId: String?): Boolean =
         !videoId.isNullOrBlank() && videoId in _likedVideoIds.value
 
@@ -121,6 +141,40 @@ class PlaybackController(private val context: Context) {
                 } else {
                     schedulePreloadNextTrack()
                 }
+            }
+        }
+    }
+
+    private var isFetchingAutoplay = false
+    private var lastAutoplaySeedId: String? = null
+
+    private fun checkAndTriggerAutoplay(controller: MediaController) {
+        if (!performanceSettings.autoplayEnabled || isFetchingAutoplay) return
+        val currentIdx = controller.currentMediaItemIndex
+        val totalItems = controller.mediaItemCount
+        val lastTrack = activeQueue.lastOrNull() ?: return
+        if (lastTrack.videoId == lastAutoplaySeedId) return
+
+        if (currentIdx >= totalItems - 1 || controller.playbackState == Player.STATE_ENDED) {
+            isFetchingAutoplay = true
+            lastAutoplaySeedId = lastTrack.videoId
+            scope.launch {
+                runCatching {
+                    val recommended = RazorTuneApplication.instance.innerTubeRepository
+                        .fetchAutoplayRecommendations(lastTrack.videoId)
+                    val existingIds = activeQueue.map { it.videoId }.toSet()
+                    val newTracks = recommended.filter { it.videoId !in existingIds }
+                    if (newTracks.isNotEmpty()) {
+                        activeQueue = activeQueue + newTracks
+                        val mediaItems = newTracks.map { it.toMediaItem() }
+                        controller.addMediaItems(mediaItems)
+                        if (controller.playbackState == Player.STATE_ENDED || !controller.isPlaying) {
+                            controller.play()
+                        }
+                        syncFromController(controller)
+                    }
+                }
+                isFetchingAutoplay = false
             }
         }
     }
@@ -402,6 +456,7 @@ class PlaybackController(private val context: Context) {
                             _sleepTimerState.value = SleepTimerState.Off
                         }
                         flushListeningSession(resetBelowThreshold = true)
+                        checkAndTriggerAutoplay(controller)
                     }
                     syncFromController(controller)
                 }
@@ -424,6 +479,7 @@ class PlaybackController(private val context: Context) {
                     lastPlayTickElapsedMs = if (controller.isPlaying) SystemClock.elapsedRealtime() else null
                     syncFromController(controller)
                     schedulePreloadNextTrack(controller.currentMediaItemIndex)
+                    checkAndTriggerAutoplay(controller)
                 }
 
                 override fun onRepeatModeChanged(repeatMode: Int) {

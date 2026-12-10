@@ -36,22 +36,27 @@ object ArtworkPaletteExtractor {
                 .generate()
 
             val primary = palette.vibrantSwatch?.rgb
+                ?: palette.darkVibrantSwatch?.rgb
                 ?: palette.lightVibrantSwatch?.rgb
                 ?: palette.dominantSwatch?.rgb
                 ?: palette.mutedSwatch?.rgb
+                ?: palette.darkMutedSwatch?.rgb
                 ?: return@runCatching null
 
             val secondary = palette.mutedSwatch?.rgb
                 ?: palette.darkVibrantSwatch?.rgb
                 ?: palette.lightMutedSwatch?.rgb
+                ?: palette.dominantSwatch?.rgb
                 ?: primary
 
             val tertiary = palette.lightVibrantSwatch?.rgb
+                ?: palette.vibrantSwatch?.rgb
                 ?: palette.darkMutedSwatch?.rgb
                 ?: secondary
 
             val darkAccent = palette.darkVibrantSwatch?.rgb
                 ?: palette.darkMutedSwatch?.rgb
+                ?: palette.mutedSwatch?.rgb
                 ?: palette.dominantSwatch?.rgb
                 ?: primary
 

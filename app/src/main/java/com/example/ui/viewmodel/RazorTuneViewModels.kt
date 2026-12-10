@@ -10,20 +10,20 @@ import com.example.model.DarkThemeMode
 import com.example.model.DownloadStatus
 import com.example.model.DownloadedPlaylistFolder
 import com.example.model.DownloadedTrack
-import com.example.model.HomeShelf
+import com.example.model.HomeCardItem
 import com.example.model.HomeMoodChip
+import com.example.model.HomeShelf
 import com.example.model.LyricsData
 import com.example.model.MiniPlayerStyle
 import com.example.model.NavBarStyle
 import com.example.model.NowPlayingStyle
 import com.example.model.PlayerBackgroundStyle
-import com.example.model.PlayerButtonsLayout
-import com.example.model.PlayerDesignStyle
 import com.example.model.PlayerSliderStyle
 import com.example.model.PlaylistSummary
+import com.example.model.RecentSearchItem
 import com.example.model.SearchFilterOption
 import com.example.model.SearchResultItem
-import com.example.model.SearchBarStyle
+import com.example.model.SurfaceBackgroundStyle
 import com.example.model.ThemeSettings
 import com.example.model.Track
 import com.example.model.TrackStreamDetails
@@ -34,7 +34,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +46,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 sealed interface SearchUiState {
     data object Idle : SearchUiState
@@ -61,7 +62,13 @@ sealed interface SearchUiState {
 
 sealed interface HomeUiState {
     data object Loading : HomeUiState
-    data class Success(val shelves: List<HomeShelf>) : HomeUiState
+    data class Success(
+        val shelves: List<HomeShelf>,
+        val pinnedVideoIds: Set<String> = emptySet(),
+        val speedDialItems: List<HomeCardItem> = emptyList(),
+        val continuationToken: String? = null,
+        val isLoadingMore: Boolean = false,
+    ) : HomeUiState
     data class Error(val message: String) : HomeUiState
 }
 
@@ -69,6 +76,14 @@ class SearchViewModel : ViewModel() {
     private val app = RazorTuneApplication.instance
     private val repository = app.repository
     private val authStore = app.authStore
+    private val speedDialStore = app.speedDialStore
+    private val searchHistoryStore = app.searchHistoryStore
+
+    val recentQueries: StateFlow<List<String>> = searchHistoryStore.recentQueriesFlow
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val recentItems: StateFlow<List<RecentSearchItem>> = searchHistoryStore.recentItemsFlow
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
@@ -85,18 +100,30 @@ class SearchViewModel : ViewModel() {
     private var searchJob: Job? = null
     private var loadMoreJob: Job? = null
     private var homeJob: Job? = null
+    private var rawShelves: List<HomeShelf> = emptyList()
+    private val pinnedTracks = MutableStateFlow<List<Track>>(emptyList())
 
     init {
+        viewModelScope.launch {
+            speedDialStore.pinnedTracksFlow.collect { tracks ->
+                pinnedTracks.value = tracks
+                if (rawShelves.isNotEmpty()) {
+                    updateHomeWithPinned(tracks, currentContinuationToken)
+                }
+            }
+        }
+
         viewModelScope.launch {
             combine(app.isAuthInitialized, authStore.cookieFlow) { initialized, cookie ->
                 initialized to cookie
             }
                 .filter { (initialized, _) -> initialized }
-                .map { (_, cookie) -> cookie }
                 .distinctUntilChanged()
-                .collect { cookie ->
+                .collect { (_, cookie) ->
                     repository.setCookie(cookie)
-                    loadHomeFeed()
+                    if (rawShelves.isEmpty()) {
+                        loadHomeFeed()
+                    }
                 }
         }
     }
@@ -111,6 +138,8 @@ class SearchViewModel : ViewModel() {
     val isLoadingMood: StateFlow<Boolean> = _isLoadingMood.asStateFlow()
 
     private var moodJob: Job? = null
+
+    private var currentContinuationToken: String? = null
 
     fun refreshHome() {
         loadHomeFeed(_selectedMood.value?.params)
@@ -127,7 +156,10 @@ class SearchViewModel : ViewModel() {
             try {
                 val feedResult = repository.fetchHomeFeed(params)
                 _moodChips.value = feedResult.moodChips
-                _homeState.value = HomeUiState.Success(feedResult.shelves)
+                currentContinuationToken = feedResult.continuationToken
+                val synthesized = synthesizeLocalShelves(feedResult.shelves)
+                rawShelves = synthesized
+                updateHomeWithPinned(pinnedTracks.value, currentContinuationToken)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Exception) {
@@ -139,6 +171,107 @@ class SearchViewModel : ViewModel() {
             } finally {
                 _isLoadingMood.value = false
             }
+        }
+    }
+
+    fun loadMoreHome() {
+        val token = currentContinuationToken?.takeIf { it.isNotBlank() } ?: return
+        val currentState = _homeState.value as? HomeUiState.Success ?: return
+        if (currentState.isLoadingMore) return
+
+        _homeState.value = currentState.copy(isLoadingMore = true)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                repository.fetchHomeContinuation(token)
+            }.onSuccess { moreShelves ->
+                currentContinuationToken = null
+                _homeState.update { state ->
+                    if (state is HomeUiState.Success) {
+                        state.copy(
+                            shelves = state.shelves + moreShelves,
+                            continuationToken = null,
+                            isLoadingMore = false,
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }.onFailure {
+                _homeState.update { state ->
+                    if (state is HomeUiState.Success) state.copy(isLoadingMore = false) else state
+                }
+            }
+        }
+    }
+
+    private suspend fun synthesizeLocalShelves(raw: List<HomeShelf>): List<HomeShelf> {
+        val events = runCatching { app.statsStore.eventsFlow.first() }.getOrDefault(emptyList())
+        val synthesized = mutableListOf<HomeShelf>()
+        if (events.isNotEmpty()) {
+            val tracks = events.distinctBy { it.videoId }.take(20).map { ev ->
+                Track(
+                    videoId = ev.videoId,
+                    title = ev.title,
+                    artist = ev.artist,
+                    album = ev.album,
+                    thumbnailUrl = ev.thumbnailUrl,
+                )
+            }.ifEmpty { emptyList() }
+            if (tracks.isNotEmpty()) {
+                synthesized += HomeShelf(
+                    id = "local_listen_again",
+                    title = "Listen again",
+                    items = tracks.map { HomeCardItem.TrackCard(it) },
+                )
+            }
+            val albumEntries = events.filter { !it.album.isNullOrBlank() }.distinctBy { it.album }
+            if (albumEntries.isNotEmpty()) {
+                val albumCards = albumEntries.take(12).map { ev ->
+                    HomeCardItem.CollectionCard(
+                        id = ev.videoId,
+                        title = ev.album ?: "Album",
+                        subtitle = ev.artist,
+                        thumbnailUrl = ev.thumbnailUrl,
+                        isAlbum = true,
+                    )
+                }
+                synthesized += HomeShelf(
+                    id = "local_albums_for_you",
+                    title = "Albums for you",
+                    items = albumCards,
+                )
+            }
+        }
+        val hasListenAgain = raw.any { it.title.contains("listen again", ignoreCase = true) }
+        val hasAlbums = raw.any { it.title.contains("albums", ignoreCase = true) }
+        val result = mutableListOf<HomeShelf>()
+        if (!hasListenAgain) result.addAll(synthesized.filter { it.id == "local_listen_again" })
+        result.addAll(raw)
+        if (!hasAlbums) result.addAll(synthesized.filter { it.id == "local_albums_for_you" })
+        return result
+    }
+
+    private fun updateHomeWithPinned(tracks: List<Track>, contToken: String? = null) {
+        if (rawShelves.isEmpty()) return
+        val speedDialCards = tracks.map { track ->
+            HomeCardItem.TrackCard(track = track)
+        }
+        val pinnedIds = tracks.map { it.videoId }.toSet()
+        val speedDialItems = speedDialCards.ifEmpty {
+            rawShelves.firstOrNull()?.items?.take(12) ?: emptyList()
+        }
+        _homeState.value = HomeUiState.Success(
+            shelves = rawShelves,
+            pinnedVideoIds = pinnedIds,
+            speedDialItems = speedDialItems,
+            continuationToken = contToken,
+        )
+    }
+
+    fun unpinSpeedDialTrack(videoId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            speedDialStore.unpinTrack(videoId)
         }
     }
 
@@ -176,7 +309,7 @@ class SearchViewModel : ViewModel() {
         }
         searchJob = viewModelScope.launch {
             _uiState.value = SearchUiState.Loading
-            delay(400)
+            delay(400.milliseconds)
             executeSearch(trimmed, _selectedFilter.value)
         }
     }
@@ -260,7 +393,40 @@ class SearchViewModel : ViewModel() {
         }
     }
 
+    fun removeRecentQuery(query: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            searchHistoryStore.removeQuery(query)
+        }
+    }
+
+    fun clearRecentQueries() {
+        viewModelScope.launch(Dispatchers.IO) {
+            searchHistoryStore.clearQueries()
+        }
+    }
+
+    fun addRecentItem(item: RecentSearchItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            searchHistoryStore.addRecentItem(item)
+        }
+    }
+
+    fun removeRecentItem(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            searchHistoryStore.removeRecentItem(id)
+        }
+    }
+
+    fun clearRecentItems() {
+        viewModelScope.launch(Dispatchers.IO) {
+            searchHistoryStore.clearRecentItems()
+        }
+    }
+
     private suspend fun executeSearch(currentQuery: String, activeFilter: SearchFilterOption) {
+        viewModelScope.launch(Dispatchers.IO) {
+            searchHistoryStore.addQuery(currentQuery)
+        }
         try {
             val page = repository.search(
                 query = currentQuery,
@@ -481,6 +647,9 @@ data class AccountUiState(
     val isSignedIn: Boolean = false,
     val isLoadingProfile: Boolean = false,
     val accountInfo: AccountInfo? = null,
+    val accountName: String? = null,
+    val accountEmail: String? = null,
+    val accountAvatarUrl: String? = null,
     val statusMessage: String? = null,
 )
 
@@ -494,20 +663,49 @@ class AccountViewModel : ViewModel() {
 
     init {
         viewModelScope.launch {
+            launch {
+                authStore.accountNameFlow.collect { name ->
+                    _uiState.update { it.copy(accountName = name) }
+                }
+            }
+            launch {
+                authStore.accountEmailFlow.collect { email ->
+                    _uiState.update { it.copy(accountEmail = email) }
+                }
+            }
+            launch {
+                authStore.accountAvatarUrlFlow.collect { url ->
+                    _uiState.update { it.copy(accountAvatarUrl = url) }
+                }
+            }
+
             authStore.cookieFlow.collect { cookie ->
                 val signedIn = hasSapCookie(cookie)
                 repository.setCookie(cookie)
                 if (signedIn) {
                     _uiState.update { it.copy(isSignedIn = true, isLoadingProfile = true) }
                     val profile = repository.syncAccountContext()
-                    _uiState.update {
-                        it.copy(
-                            isSignedIn = true,
-                            isLoadingProfile = false,
-                            accountInfo = profile,
+                    if (profile != null) {
+                        authStore.saveAccountInfo(
+                            name = profile.name,
+                            email = profile.email,
+                            avatarUrl = profile.thumbnailUrl,
                         )
+                        _uiState.update {
+                            it.copy(
+                                isSignedIn = true,
+                                isLoadingProfile = false,
+                                accountInfo = profile,
+                                accountName = profile.name,
+                                accountEmail = profile.email,
+                                accountAvatarUrl = profile.thumbnailUrl,
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(isSignedIn = true, isLoadingProfile = false) }
                     }
                 } else {
+                    authStore.clearAccountInfo()
                     _uiState.value = AccountUiState(isSignedIn = false)
                 }
             }
@@ -527,11 +725,21 @@ class AccountViewModel : ViewModel() {
                 )
             }
             val profile = repository.syncAccountContext()
+            if (profile != null) {
+                authStore.saveAccountInfo(
+                    name = profile.name,
+                    email = profile.email,
+                    avatarUrl = profile.thumbnailUrl,
+                )
+            }
             authStore.saveCookie(cookie)
             _uiState.update {
                 it.copy(
                     isLoadingProfile = false,
                     accountInfo = profile,
+                    accountName = profile?.name ?: it.accountName,
+                    accountEmail = profile?.email ?: it.accountEmail,
+                    accountAvatarUrl = profile?.thumbnailUrl ?: it.accountAvatarUrl,
                 )
             }
         }
@@ -542,6 +750,7 @@ class AccountViewModel : ViewModel() {
             onCookiesCleared()
             repository.setCookie(null)
             authStore.clearCookie()
+            authStore.clearAccountInfo()
             _uiState.value = AccountUiState(
                 isSignedIn = false,
                 statusMessage = "Signed out of YouTube Music.",
@@ -575,7 +784,10 @@ class ThemeViewModel : ViewModel() {
                 .map { it.currentTrack?.thumbnailUrl }
                 .distinctUntilChanged()
                 .collect { thumbnailUrl ->
-                    _artworkColors.value = ArtworkPaletteExtractor.extract(app, thumbnailUrl)
+                    val extracted = ArtworkPaletteExtractor.extract(app, thumbnailUrl)
+                    if (extracted != null) {
+                        _artworkColors.value = extracted
+                    }
                 }
         }
     }
@@ -604,16 +816,8 @@ class ThemeViewModel : ViewModel() {
         viewModelScope.launch { themeStore.setGlassIntensity(intensity) }
     }
 
-    fun setPlayerButtonsLayout(layout: PlayerButtonsLayout) {
-        viewModelScope.launch { themeStore.setPlayerButtonsLayout(layout) }
-    }
-
     fun setNowPlayingStyle(style: NowPlayingStyle) {
         viewModelScope.launch { themeStore.setNowPlayingStyle(style) }
-    }
-
-    fun setPlayerDesignStyle(style: PlayerDesignStyle) {
-        viewModelScope.launch { themeStore.setPlayerDesignStyle(style) }
     }
 
     fun setPlayerSliderStyle(style: PlayerSliderStyle) {
@@ -624,16 +828,20 @@ class ThemeViewModel : ViewModel() {
         viewModelScope.launch { themeStore.setMiniPlayerStyle(style) }
     }
 
+    fun setMiniPlayerBackgroundStyle(style: SurfaceBackgroundStyle) {
+        viewModelScope.launch { themeStore.setMiniPlayerBackgroundStyle(style) }
+    }
+
     fun setNavBarStyle(style: NavBarStyle) {
         viewModelScope.launch { themeStore.setNavBarStyle(style) }
     }
 
-    fun setContentLayoutStyle(style: ContentLayoutStyle) {
-        viewModelScope.launch { themeStore.setContentLayoutStyle(style) }
+    fun setNavBarBackgroundStyle(style: SurfaceBackgroundStyle) {
+        viewModelScope.launch { themeStore.setNavBarBackgroundStyle(style) }
     }
 
-    fun setSearchBarStyle(style: SearchBarStyle) {
-        viewModelScope.launch { themeStore.setSearchBarStyle(style) }
+    fun setContentLayoutStyle(style: ContentLayoutStyle) {
+        viewModelScope.launch { themeStore.setContentLayoutStyle(style) }
     }
 
     fun setMiniPlayerCornerRadiusDp(radius: Int) {
@@ -650,6 +858,14 @@ class ThemeViewModel : ViewModel() {
 
     fun setMiniPlayerSwipeToSkip(swipe: Boolean) {
         viewModelScope.launch { themeStore.setMiniPlayerSwipeToSkip(swipe) }
+    }
+
+    fun setEnableSwipeToChangeSong(enable: Boolean) {
+        viewModelScope.launch { themeStore.setEnableSwipeToChangeSong(enable) }
+    }
+
+    fun setMiniPlayerSwipeSensitivity(sensitivity: Float) {
+        viewModelScope.launch { themeStore.setMiniPlayerSwipeSensitivity(sensitivity) }
     }
 
     fun setThumbnailCornerRadius(radius: Int) {
@@ -689,9 +905,6 @@ class TrackActionsViewModel : ViewModel() {
     private val playbackController = app.playbackController
 
     val downloadStates: StateFlow<Map<String, DownloadStatus>> = downloadManager.downloadStates
-    val downloadProgress: StateFlow<Map<String, Float>> = downloadManager.downloadProgress
-    val downloadedTracks: StateFlow<List<DownloadedTrack>> = downloadManager.downloadedTracks
-
     val likedVideoIds: StateFlow<Set<String>> = playbackController.likedVideoIds
 
     private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
@@ -768,83 +981,6 @@ class TrackActionsViewModel : ViewModel() {
         }
     }
 
-    fun downloadAll(tracks: List<Track>, onFeedback: (String) -> Unit) {
-        val pending = tracks.filter { downloadManager.getStatus(it.videoId) != DownloadStatus.DOWNLOADED }
-        if (pending.isEmpty()) {
-            onFeedback("All tracks in this playlist are already downloaded")
-            return
-        }
-        onFeedback("Downloading ${pending.size} tracks for offline playback…")
-        downloadManager.downloadTracks(
-            tracks = pending,
-            onAllComplete = { successCount, failedCount ->
-                val summary = if (failedCount == 0) {
-                    "Downloaded $successCount tracks"
-                } else {
-                    "Downloaded $successCount tracks ($failedCount failed)"
-                }
-                onFeedback(summary)
-            },
-        )
-    }
-
-    fun createPlaylist(
-        title: String,
-        onComplete: (String) -> Unit = {},
-        onFeedback: (String) -> Unit = {},
-    ) {
-        viewModelScope.launch {
-            runCatching {
-                repository.createPlaylist(title)
-            }.onSuccess { playlistId ->
-                onFeedback("Created playlist \"$title\"")
-                onComplete(playlistId)
-            }.onFailure { err ->
-                onFeedback(err.localizedMessage ?: "Couldn't create playlist \"$title\"")
-            }
-        }
-    }
-
-    fun removeFromPlaylist(
-        playlistId: String,
-        track: Track,
-        onFeedback: (String) -> Unit = {},
-        onRemoved: () -> Unit = {},
-    ) {
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    repository.removeTrackFromPlaylist(playlistId, track.videoId)
-                }
-                onFeedback("Removed \"${track.title}\" from playlist")
-                onRemoved()
-            } catch (err: Exception) {
-                onFeedback(err.localizedMessage ?: "Couldn't remove track from playlist")
-            }
-        }
-    }
-
-    fun deletePlaylist(
-        playlistId: String,
-        onFeedback: (String) -> Unit = {},
-        onComplete: () -> Unit = {},
-    ) {
-        viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    if (repository.isSignedIn()) {
-                        runCatching { repository.deletePlaylist(playlistId) }
-                    }
-                    downloadManager.deletePlaylistDownloads(playlistId)
-                }
-                onFeedback("Deleted playlist")
-                onComplete()
-            } catch (err: Exception) {
-                onFeedback(err.localizedMessage ?: "Couldn't delete playlist")
-            }
-        }
-    }
-
     fun downloadPlaylist(
         playlistId: String,
         playlistTitle: String = "Playlist",
@@ -867,7 +1003,7 @@ class TrackActionsViewModel : ViewModel() {
                     "Downloaded $successCount tracks ($failedCount failed)"
                 }
                 onFeedback(summary)
-            }
+            },
         )
     }
 
@@ -1039,7 +1175,6 @@ class StorageViewModel : ViewModel() {
     }
 }
 
-private fun hasSapCookie(cookie: String?): Boolean {
-    if (cookie.isNullOrBlank()) return false
-    return cookie.contains("SAPISID=") || cookie.contains("__Secure-3PAPISID=")
-}
+@Suppress("SpellCheckingInspection")
+private fun hasSapCookie(cookie: String?): Boolean =
+    !cookie.isNullOrBlank() && (cookie.contains("SAPISID=") || cookie.contains("__Secure-3PAPISID="))

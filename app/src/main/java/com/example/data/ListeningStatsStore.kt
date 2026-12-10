@@ -54,7 +54,20 @@ class ListeningStatsStore(private val context: Context) {
         writeMutex.withLock {
             context.listeningStatsDataStore.edit { prefs ->
                 val current = decodeEvents(prefs[Keys.PLAY_EVENTS_JSON])
-                val updated = (current + event).takeLast(MAX_STORED_EVENTS)
+                val lastEvent = current.lastOrNull()
+                val updated = if (lastEvent != null && lastEvent.videoId == event.videoId) {
+                    val updatedLast = lastEvent.copy(
+                        durationListenedMs = lastEvent.durationListenedMs + event.durationListenedMs,
+                        timestampMs = event.timestampMs,
+                        title = event.title.ifBlank { lastEvent.title },
+                        artist = event.artist.ifBlank { lastEvent.artist },
+                        album = event.album ?: lastEvent.album,
+                        thumbnailUrl = event.thumbnailUrl ?: lastEvent.thumbnailUrl,
+                    )
+                    current.dropLast(1) + updatedLast
+                } else {
+                    current + event
+                }.takeLast(MAX_STORED_EVENTS)
                 prefs[Keys.PLAY_EVENTS_JSON] = json.encodeToString(updated)
             }
         }
@@ -64,6 +77,16 @@ class ListeningStatsStore(private val context: Context) {
         writeMutex.withLock {
             context.listeningStatsDataStore.edit { prefs ->
                 prefs.remove(Keys.PLAY_EVENTS_JSON)
+            }
+        }
+    }
+
+    suspend fun deleteEvent(timestampMs: Long) {
+        writeMutex.withLock {
+            context.listeningStatsDataStore.edit { prefs ->
+                val current = decodeEvents(prefs[Keys.PLAY_EVENTS_JSON])
+                val updated = current.filterNot { it.timestampMs == timestampMs }
+                prefs[Keys.PLAY_EVENTS_JSON] = json.encodeToString(updated)
             }
         }
     }

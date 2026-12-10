@@ -31,16 +31,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatterySaver
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -57,22 +54,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.data.AudioQualityMode
 import com.example.data.PerformanceSettings
 
 @Composable
 fun BatteryPerformanceScreen(
     settings: PerformanceSettings,
     onBack: () -> Unit,
-    onSetAudioQuality: (AudioQualityMode) -> Unit,
-    onSetSkipSilence: (Boolean) -> Unit,
-    onSetPreloadNextTrack: (Boolean) -> Unit,
     onSetReduceVisualEffects: (Boolean) -> Unit,
     onSetAutoReduceOnLowBattery: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -135,7 +128,7 @@ fun BatteryPerformanceScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .fillMaxSize()
+                .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -291,122 +284,7 @@ fun BatteryPerformanceScreen(
                     }
                 }
 
-                // 2. Streaming & Radio Efficiency Card
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = cardShape,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SectionHeaderRow(
-                            icon = Icons.Rounded.Tune,
-                            title = "Streaming & Radio Efficiency",
-                            subtitle = "Adjust audio bitrate and preloading to balance sound quality with battery and data usage.",
-                        )
-
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AudioQualityMode.entries.forEach { mode ->
-                                val selected = settings.audioQuality == mode
-                                val rowShape = RoundedCornerShape(14.dp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 56.dp)
-                                        .clip(rowShape)
-                                        .background(
-                                            if (selected) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainer
-                                            },
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            },
-                                            shape = rowShape,
-                                        )
-                                        .clickable { onSetAudioQuality(mode) }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        .testTag("audio_quality_${mode.name.lowercase()}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(
-                                        selected = selected,
-                                        onClick = { onSetAudioQuality(mode) },
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = mode.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = mode.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        PerformanceSwitchRow(
-                            title = "Preload Next Track",
-                            subtitle = "Pre-resolves the upcoming song stream URL so transitions feel instant. Disable to reduce background network wakeups.",
-                            checked = settings.preloadNextTrack,
-                            onCheckedChange = onSetPreloadNextTrack,
-                            testTag = "switch_preload_next_track",
-                        )
-                    }
-                }
-
-                // 3. Playback Engine Card
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = cardShape,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SectionHeaderRow(
-                            icon = Icons.Rounded.GraphicEq,
-                            title = "Playback Engine",
-                            subtitle = "Configure ExoPlayer real-time audio processing.",
-                        )
-
-                        PerformanceSwitchRow(
-                            title = "Skip Silence",
-                            subtitle = "Automatically compresses quiet gaps and long intros or outros during playback.",
-                            checked = settings.skipSilence,
-                            onCheckedChange = onSetSkipSilence,
-                            testTag = "switch_skip_silence",
-                        )
-                    }
-                }
-
-                // 4. GPU & Display Power Saver Card
+                // 2. GPU & Display Power Saver Card
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -447,7 +325,7 @@ fun BatteryPerformanceScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(140.dp))
         }
     }
 }
@@ -545,7 +423,7 @@ private fun openBatteryOptimizationSettings(context: Context) {
     if (!launchedOptimization) {
         val appDetailsIntent = Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:${context.packageName}"),
+            "package:${context.packageName}".toUri(),
         ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

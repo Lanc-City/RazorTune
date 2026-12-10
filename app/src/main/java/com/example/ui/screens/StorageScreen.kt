@@ -94,7 +94,7 @@ fun StorageScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .fillMaxSize()
+                .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -404,7 +404,7 @@ fun StorageScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(140.dp))
         }
     }
 

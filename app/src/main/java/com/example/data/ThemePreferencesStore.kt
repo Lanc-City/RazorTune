@@ -13,10 +13,8 @@ import com.example.model.MiniPlayerStyle
 import com.example.model.NavBarStyle
 import com.example.model.NowPlayingStyle
 import com.example.model.PlayerBackgroundStyle
-import com.example.model.PlayerButtonsLayout
-import com.example.model.PlayerDesignStyle
 import com.example.model.PlayerSliderStyle
-import com.example.model.SearchBarStyle
+import com.example.model.SurfaceBackgroundStyle
 import com.example.model.ThemeSettings
 import com.example.model.VisualizerStyle
 import kotlinx.coroutines.flow.Flow
@@ -35,19 +33,21 @@ class ThemePreferencesStore(private val context: Context) {
         val GLASS_INTENSITY = floatPreferencesKey("glass_intensity")
         val PLAYER_BUTTONS_LAYOUT = stringPreferencesKey("player_buttons_layout")
         val NOW_PLAYING_STYLE = stringPreferencesKey("now_playing_style")
-        val PLAYER_DESIGN_STYLE = stringPreferencesKey("player_design_style")
         val PLAYER_SLIDER_STYLE = stringPreferencesKey("player_slider_style")
         val MINI_PLAYER_STYLE = stringPreferencesKey("mini_player_style")
+        val MINI_PLAYER_BACKGROUND_STYLE = stringPreferencesKey("mini_player_background_style")
         val NAV_BAR_STYLE = stringPreferencesKey("nav_bar_style")
+        val NAV_BAR_BACKGROUND_STYLE = stringPreferencesKey("nav_bar_background_style")
         val CONTENT_LAYOUT_STYLE = stringPreferencesKey("content_layout_style")
         val MINI_PLAYER_CORNER_RADIUS = intPreferencesKey("mini_player_corner_radius")
         val MINI_PLAYER_SHOW_LIKE = booleanPreferencesKey("mini_player_show_like")
         val MINI_PLAYER_SHOW_PREVIOUS = booleanPreferencesKey("mini_player_show_previous")
         val MINI_PLAYER_SWIPE_TO_SKIP = booleanPreferencesKey("mini_player_swipe_to_skip")
+        val ENABLE_SWIPE_TO_CHANGE_SONG = booleanPreferencesKey("enable_swipe_to_change_song")
+        val MINI_PLAYER_SWIPE_SENSITIVITY = floatPreferencesKey("mini_player_swipe_sensitivity")
         val THUMBNAIL_CORNER_RADIUS = intPreferencesKey("thumbnail_corner_radius")
         val SHOW_SPECTRAL_VISUALIZER = booleanPreferencesKey("show_spectral_visualizer")
         val VISUALIZER_STYLE = stringPreferencesKey("visualizer_style")
-        val SEARCH_BAR_STYLE = stringPreferencesKey("search_bar_style")
         val CUSTOM_DNS_ENABLED = booleanPreferencesKey("custom_dns_enabled")
     }
 
@@ -60,29 +60,33 @@ class ThemePreferencesStore(private val context: Context) {
             runCatching { PlayerBackgroundStyle.valueOf(name) }.getOrNull()
         } ?: PlayerBackgroundStyle.BLUR
 
-        val buttonsLayout = prefs[Keys.PLAYER_BUTTONS_LAYOUT]?.let { name ->
-            runCatching { PlayerButtonsLayout.valueOf(name) }.getOrNull()
-        } ?: PlayerButtonsLayout.CONNECTED
-
         val npStyle = prefs[Keys.NOW_PLAYING_STYLE]?.let { name ->
             runCatching { NowPlayingStyle.valueOf(name) }.getOrNull()
-        } ?: NowPlayingStyle.CLASSIC
-
-        val designStyle = prefs[Keys.PLAYER_DESIGN_STYLE]?.let { name ->
-            runCatching { PlayerDesignStyle.valueOf(name) }.getOrNull()
-        } ?: PlayerDesignStyle.MODERN_GLASS
+        } ?: NowPlayingStyle.MODERN
 
         val sliderStyle = prefs[Keys.PLAYER_SLIDER_STYLE]?.let { name ->
-            runCatching { PlayerSliderStyle.valueOf(name) }.getOrNull()
+            when (name) {
+                "SQUIGGLY" -> PlayerSliderStyle.WAVY
+                "THICK_BAR" -> PlayerSliderStyle.THICK
+                else -> runCatching { PlayerSliderStyle.valueOf(name) }.getOrNull()
+            }
         } ?: PlayerSliderStyle.STANDARD
 
         val miniStyle = prefs[Keys.MINI_PLAYER_STYLE]?.let { name ->
             runCatching { MiniPlayerStyle.valueOf(name) }.getOrNull()
         } ?: MiniPlayerStyle.FLOATING_CARD
 
+        val miniBgStyle = prefs[Keys.MINI_PLAYER_BACKGROUND_STYLE]?.let { name ->
+            runCatching { SurfaceBackgroundStyle.valueOf(name) }.getOrNull()
+        } ?: SurfaceBackgroundStyle.FOLLOW_THEME
+
         val navStyle = prefs[Keys.NAV_BAR_STYLE]?.let { name ->
             runCatching { NavBarStyle.valueOf(name) }.getOrNull()
         } ?: NavBarStyle.FLOATING_GLASS
+
+        val navBgStyle = prefs[Keys.NAV_BAR_BACKGROUND_STYLE]?.let { name ->
+            runCatching { SurfaceBackgroundStyle.valueOf(name) }.getOrNull()
+        } ?: SurfaceBackgroundStyle.FOLLOW_THEME
 
         val layoutStyle = prefs[Keys.CONTENT_LAYOUT_STYLE]?.let { name ->
             runCatching { ContentLayoutStyle.valueOf(name) }.getOrNull()
@@ -92,10 +96,6 @@ class ThemePreferencesStore(private val context: Context) {
             runCatching { VisualizerStyle.valueOf(name) }.getOrNull()
         } ?: VisualizerStyle.BARS
 
-        val searchStyle = prefs[Keys.SEARCH_BAR_STYLE]?.let { name ->
-            runCatching { SearchBarStyle.valueOf(name) }.getOrNull()
-        } ?: SearchBarStyle.CLASSIC_BOX
-
         ThemeSettings(
             dynamicArtworkTheme = prefs[Keys.DYNAMIC_ARTWORK_THEME] ?: false,
             darkThemeMode = darkMode,
@@ -103,21 +103,22 @@ class ThemePreferencesStore(private val context: Context) {
             playerBackgroundStyle = bgStyle,
             liquidGlass = prefs[Keys.LIQUID_GLASS] ?: false,
             glassIntensity = (prefs[Keys.GLASS_INTENSITY] ?: 0.6f).coerceIn(0f, 1f),
-            playerButtonsLayout = buttonsLayout,
             nowPlayingStyle = npStyle,
-            playerDesignStyle = designStyle,
             playerSliderStyle = sliderStyle,
             miniPlayerStyle = miniStyle,
+            miniPlayerBackgroundStyle = miniBgStyle,
             navBarStyle = navStyle,
+            navBarBackgroundStyle = navBgStyle,
             contentLayoutStyle = layoutStyle,
             miniPlayerCornerRadiusDp = prefs[Keys.MINI_PLAYER_CORNER_RADIUS] ?: 20,
             miniPlayerShowLike = prefs[Keys.MINI_PLAYER_SHOW_LIKE] ?: false,
             miniPlayerShowPrevious = prefs[Keys.MINI_PLAYER_SHOW_PREVIOUS] ?: false,
             miniPlayerSwipeToSkip = prefs[Keys.MINI_PLAYER_SWIPE_TO_SKIP] ?: true,
+            enableSwipeToChangeSong = prefs[Keys.ENABLE_SWIPE_TO_CHANGE_SONG] ?: true,
+            miniPlayerSwipeSensitivity = (prefs[Keys.MINI_PLAYER_SWIPE_SENSITIVITY] ?: 0.5f).coerceIn(0.1f, 1.0f),
             thumbnailCornerRadius = prefs[Keys.THUMBNAIL_CORNER_RADIUS] ?: 16,
             showSpectralVisualizer = prefs[Keys.SHOW_SPECTRAL_VISUALIZER] ?: true,
             visualizerStyle = visStyle,
-            searchBarStyle = searchStyle,
             customDnsEnabled = prefs[Keys.CUSTOM_DNS_ENABLED] ?: false,
         )
     }
@@ -146,16 +147,8 @@ class ThemePreferencesStore(private val context: Context) {
         context.themeDataStore.edit { prefs -> prefs[Keys.GLASS_INTENSITY] = intensity.coerceIn(0f, 1f) }
     }
 
-    suspend fun setPlayerButtonsLayout(layout: PlayerButtonsLayout) {
-        context.themeDataStore.edit { prefs -> prefs[Keys.PLAYER_BUTTONS_LAYOUT] = layout.name }
-    }
-
     suspend fun setNowPlayingStyle(style: NowPlayingStyle) {
         context.themeDataStore.edit { prefs -> prefs[Keys.NOW_PLAYING_STYLE] = style.name }
-    }
-
-    suspend fun setPlayerDesignStyle(style: PlayerDesignStyle) {
-        context.themeDataStore.edit { prefs -> prefs[Keys.PLAYER_DESIGN_STYLE] = style.name }
     }
 
     suspend fun setPlayerSliderStyle(style: PlayerSliderStyle) {
@@ -166,8 +159,16 @@ class ThemePreferencesStore(private val context: Context) {
         context.themeDataStore.edit { prefs -> prefs[Keys.MINI_PLAYER_STYLE] = style.name }
     }
 
+    suspend fun setMiniPlayerBackgroundStyle(style: SurfaceBackgroundStyle) {
+        context.themeDataStore.edit { prefs -> prefs[Keys.MINI_PLAYER_BACKGROUND_STYLE] = style.name }
+    }
+
     suspend fun setNavBarStyle(style: NavBarStyle) {
         context.themeDataStore.edit { prefs -> prefs[Keys.NAV_BAR_STYLE] = style.name }
+    }
+
+    suspend fun setNavBarBackgroundStyle(style: SurfaceBackgroundStyle) {
+        context.themeDataStore.edit { prefs -> prefs[Keys.NAV_BAR_BACKGROUND_STYLE] = style.name }
     }
 
     suspend fun setContentLayoutStyle(style: ContentLayoutStyle) {
@@ -190,6 +191,14 @@ class ThemePreferencesStore(private val context: Context) {
         context.themeDataStore.edit { prefs -> prefs[Keys.MINI_PLAYER_SWIPE_TO_SKIP] = swipe }
     }
 
+    suspend fun setEnableSwipeToChangeSong(enable: Boolean) {
+        context.themeDataStore.edit { prefs -> prefs[Keys.ENABLE_SWIPE_TO_CHANGE_SONG] = enable }
+    }
+
+    suspend fun setMiniPlayerSwipeSensitivity(sensitivity: Float) {
+        context.themeDataStore.edit { prefs -> prefs[Keys.MINI_PLAYER_SWIPE_SENSITIVITY] = sensitivity.coerceIn(0.1f, 1.0f) }
+    }
+
     suspend fun setThumbnailCornerRadius(radius: Int) {
         context.themeDataStore.edit { prefs -> prefs[Keys.THUMBNAIL_CORNER_RADIUS] = radius.coerceIn(0, 32) }
     }
@@ -200,10 +209,6 @@ class ThemePreferencesStore(private val context: Context) {
 
     suspend fun setVisualizerStyle(style: VisualizerStyle) {
         context.themeDataStore.edit { prefs -> prefs[Keys.VISUALIZER_STYLE] = style.name }
-    }
-
-    suspend fun setSearchBarStyle(style: SearchBarStyle) {
-        context.themeDataStore.edit { prefs -> prefs[Keys.SEARCH_BAR_STYLE] = style.name }
     }
 
     suspend fun setCustomDnsEnabled(enabled: Boolean) {

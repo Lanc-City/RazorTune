@@ -14,27 +14,10 @@ enum class PlayerBackgroundStyle(val label: String) {
     SOLID("Solid"),
 }
 
-enum class PlayerButtonsLayout(val label: String) {
-    CONNECTED("Connected"),
-    CLASSIC("Classic"),
-}
-
-enum class NowPlayingStyle(val label: String) {
-    CLASSIC("Classic"),
-    FULL_BLEED("Full-Bleed"),
-    VINYL("Vinyl"),
-}
-
-enum class PlayerDesignStyle(val label: String) {
-    MODERN_GLASS("Modern Glass"),
-    MINIMALIST("Minimalist"),
-    CAPSULE("Capsule"),
-}
-
 enum class PlayerSliderStyle(val label: String) {
     STANDARD("Standard"),
-    SQUIGGLY("Squiggly"),
-    THICK_BAR("Thick Bar"),
+    WAVY("Wavy"),
+    THICK("Thick"),
     GLOW("Glow"),
 }
 
@@ -52,23 +35,21 @@ enum class NavBarStyle(val label: String) {
     MINIMAL_ICONS("Minimal Icons"),
 }
 
+enum class SurfaceBackgroundStyle(val label: String) {
+    FOLLOW_THEME("Follow theme"),
+    LIQUID_GLASS("Liquid glass"),
+}
+
 enum class ContentLayoutStyle(val label: String) {
     STANDARD("Standard"),
     COMPACT("Compact"),
-    SHOWCASE("Showcase"),
+    RAZORTUNE_EDITION("RazorTune Edition"),
 }
 
 enum class VisualizerStyle(val label: String) {
     BARS("Classic Bars"),
     MIRRORED("Mirrored Wave"),
     DOT_PEAKS("Glowing Peaks"),
-}
-
-enum class SearchBarStyle(val label: String) {
-    CLASSIC_BOX("Classic Box"),
-    CAPSULE_PILL("Capsule Pill"),
-    HEADER_EXPAND("Header Icon"),
-    FLOATING_BOTTOM("Bottom Thumb Bar"),
 }
 
 @Immutable
@@ -79,21 +60,22 @@ data class ThemeSettings(
     val playerBackgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.BLUR,
     val liquidGlass: Boolean = false,
     val glassIntensity: Float = 0.6f,
-    val playerButtonsLayout: PlayerButtonsLayout = PlayerButtonsLayout.CONNECTED,
-    val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.CLASSIC,
-    val playerDesignStyle: PlayerDesignStyle = PlayerDesignStyle.MODERN_GLASS,
+    val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.MODERN,
     val playerSliderStyle: PlayerSliderStyle = PlayerSliderStyle.GLOW,
     val miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.COMPACT_PILL,
+    val miniPlayerBackgroundStyle: SurfaceBackgroundStyle = SurfaceBackgroundStyle.FOLLOW_THEME,
     val navBarStyle: NavBarStyle = NavBarStyle.ARCHIVE_PILL,
-    val contentLayoutStyle: ContentLayoutStyle = ContentLayoutStyle.SHOWCASE,
+    val navBarBackgroundStyle: SurfaceBackgroundStyle = SurfaceBackgroundStyle.FOLLOW_THEME,
+    val contentLayoutStyle: ContentLayoutStyle = ContentLayoutStyle.RAZORTUNE_EDITION,
     val miniPlayerCornerRadiusDp: Int = 20,
     val miniPlayerShowLike: Boolean = false,
     val miniPlayerShowPrevious: Boolean = false,
     val miniPlayerSwipeToSkip: Boolean = true,
+    val enableSwipeToChangeSong: Boolean = true,
+    val miniPlayerSwipeSensitivity: Float = 0.5f,
     val thumbnailCornerRadius: Int = 16,
     val showSpectralVisualizer: Boolean = true,
     val visualizerStyle: VisualizerStyle = VisualizerStyle.BARS,
-    val searchBarStyle: SearchBarStyle = SearchBarStyle.CLASSIC_BOX,
     val customDnsEnabled: Boolean = false,
 )
 

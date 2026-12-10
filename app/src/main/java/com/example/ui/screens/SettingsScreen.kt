@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +58,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAccountAndSync: () -> Unit,
     onOpenLookAndFeel: () -> Unit,
+    onOpenPlaybackSettings: () -> Unit = {},
     onToggleCustomDns: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onOpenAbout: () -> Unit = {},
@@ -64,6 +67,7 @@ fun SettingsScreen(
     audioEffectsSummary: String = "Off",
     onOpenStorage: () -> Unit = {},
     onOpenStats: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
     onOpenBatteryPerformance: () -> Unit = {},
     onOpenAudioEffects: () -> Unit = {},
 ) {
@@ -94,12 +98,11 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .fillMaxSize()
+                .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Modern Top Bar Header with subtle back navigation
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -124,13 +127,74 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // Grouped modern settings sections
             Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                SettingsGroupSection(title = "Preferences") {
+                SettingsGroupSection(title = "Essentials") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            EssentialsGridCard(
+                                title = "Look & Feel",
+                                subtitle = lookAndFeelSubtitle,
+                                icon = Icons.Rounded.Palette,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                badgeColor = MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                onClick = onOpenLookAndFeel,
+                                testTag = "settings_look_and_feel_card",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            EssentialsGridCard(
+                                title = "Playback",
+                                subtitle = "Autoplay, quality & preloading",
+                                icon = Icons.Rounded.PlayCircle,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                badgeColor = MaterialTheme.colorScheme.secondaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                onClick = onOpenPlaybackSettings,
+                                testTag = "settings_playback_card",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            EssentialsGridCard(
+                                title = "Stats",
+                                subtitle = "Top artists, songs & trends",
+                                icon = Icons.Rounded.BarChart,
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                                badgeColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                onClick = onOpenStats,
+                                testTag = "settings_stats_card",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            EssentialsGridCard(
+                                title = "History",
+                                subtitle = "Search & manage played tracks",
+                                icon = Icons.Rounded.Restore,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                badgeColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                iconTint = MaterialTheme.colorScheme.onSurface,
+                                onClick = onOpenHistory,
+                                testTag = "settings_history_card",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                SettingsGroupSection(title = "Account & Audio") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsCategoryCard(
                             title = "Account & Sync",
@@ -143,35 +207,11 @@ fun SettingsScreen(
                         )
 
                         SettingsCategoryCard(
-                            title = "Look & Feel",
-                            subtitle = lookAndFeelSubtitle,
-                            icon = Icons.Rounded.Palette,
-                            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            onClick = onOpenLookAndFeel,
-                            testTag = "settings_look_and_feel_card",
-                        )
-                    }
-                }
-
-                SettingsGroupSection(title = "Playback & Audio") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsCategoryCard(
-                            title = "Listening Stats",
-                            subtitle = "Play history, top artists & listening trends",
-                            icon = Icons.Rounded.BarChart,
-                            iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            onClick = onOpenStats,
-                            testTag = "settings_stats_card",
-                        )
-
-                        SettingsCategoryCard(
                             title = "Audio Effects & EQ",
                             subtitle = audioEffectsSummary,
                             icon = Icons.Rounded.Equalizer,
-                            iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
                             onClick = onOpenAudioEffects,
                             testTag = "settings_audio_effects_card",
                         )
@@ -230,7 +270,7 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(160.dp))
         }
     }
 }
@@ -251,6 +291,76 @@ private fun SettingsGroupSection(
             modifier = Modifier.padding(horizontal = 4.dp),
         )
         content()
+    }
+}
+
+@Composable
+private fun EssentialsGridCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    containerColor: Color,
+    badgeColor: Color,
+    iconTint: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(24.dp)
+    Surface(
+        modifier = modifier
+            .heightIn(min = 136.dp)
+            .clip(shape)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        color = containerColor,
+        shape = shape,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

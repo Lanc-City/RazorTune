@@ -7,6 +7,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,12 +15,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,10 +71,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.ui.viewmodel.AccountUiState
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 private const val YOUTUBE_MUSIC_URL = "https://music.youtube.com"
+private const val GOOGLE_SIGN_IN_URL =
+    "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
 
 @Composable
 fun AccountScreen(
@@ -78,10 +90,14 @@ fun AccountScreen(
     onSignOut: (() -> Unit) -> Unit,
     onBrowsePlaylists: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenHistory: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -122,11 +138,12 @@ fun AccountScreen(
                 )
             }
 
+            //noinspection Typo
             Text(
                 text = if (uiState.isSignedIn) {
                     "Your SAPISID session cookie is stored securely for library syncing."
                 } else {
-                    "Sign in inside the embedded browser below. Cookies capture automatically."
+                    "Sign in to your Google account below to continue to YouTube Music."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -141,6 +158,7 @@ fun AccountScreen(
                     isSyncingPlaylists = isSyncingPlaylists,
                     onSyncPlaylistsNow = onSyncPlaylistsNow,
                     onBrowsePlaylists = onBrowsePlaylists,
+                    onOpenHistory = onOpenHistory,
                     onSignOut = {
                         onSignOut {
                             val cookieManager = CookieManager.getInstance()
@@ -165,6 +183,7 @@ private fun SignedInAccountCard(
     isSyncingPlaylists: Boolean,
     onSyncPlaylistsNow: () -> Unit,
     onBrowsePlaylists: () -> Unit,
+    onOpenHistory: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val profile = uiState.accountInfo
@@ -289,7 +308,7 @@ private fun SignedInAccountCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = onBrowsePlaylists,
@@ -302,8 +321,23 @@ private fun SignedInAccountCard(
                         imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
                         contentDescription = null,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("View Playlists")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Playlists")
+                }
+
+                OutlinedButton(
+                    onClick = onOpenHistory,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("account_open_history_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("History")
                 }
 
                 OutlinedButton(
@@ -319,8 +353,6 @@ private fun SignedInAccountCard(
                         imageVector = Icons.AutoMirrored.Rounded.Logout,
                         contentDescription = null,
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_sign_out))
                 }
             }
         }
@@ -334,14 +366,31 @@ private fun YouTubeLoginWebView(
     modifier: Modifier = Modifier,
 ) {
     var loadProgress by remember { mutableIntStateOf(0) }
-    var currentUrl by remember { mutableStateOf(YOUTUBE_MUSIC_URL) }
+    var currentUrl by remember { mutableStateOf(GOOGLE_SIGN_IN_URL) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var hasCapturedCookie by remember { mutableStateOf(false) }
 
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+
+    BackHandler(enabled = webViewRef?.canGoBack() == true) {
+        webViewRef?.goBack()
+    }
+
+    LaunchedEffect(imeBottomPx) {
+        if (imeBottomPx > 0) {
+            delay(150.milliseconds)
+            webViewRef?.scrollBy(0, (imeBottomPx * 0.45f).roundToInt())
+        }
+    }
+
+    //noinspection Typo
     fun inspectCookies() {
+        if (hasCapturedCookie) return
         val cookieManager = CookieManager.getInstance()
         cookieManager.flush()
         val rawCookie = listOf(
-            cookieManager.getCookie("https://music.youtube.com"),
+            cookieManager.getCookie(YOUTUBE_MUSIC_URL),
             cookieManager.getCookie("https://www.youtube.com"),
         )
             .filter { !it.isNullOrBlank() }
@@ -361,15 +410,15 @@ private fun YouTubeLoginWebView(
             }
         }
         if (dedupedMap.containsKey("SAPISID") || dedupedMap.containsKey("__Secure-3PAPISID")) {
+            hasCapturedCookie = true
             onCookieCaptured(dedupedMap.values.joinToString("; "))
         }
     }
 
-    // Periodically poll CookieManager in case Google SPA auth finishes without full page reload
     LaunchedEffect(Unit) {
-        while (isActive) {
+        while (isActive && !hasCapturedCookie) {
             inspectCookies()
-            delay(1_500L)
+            delay(1500.milliseconds)
         }
     }
 
@@ -443,6 +492,10 @@ private fun YouTubeLoginWebView(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        requestFocusFromTouch()
+
                         val cookieManager = CookieManager.getInstance()
                         cookieManager.setAcceptCookie(true)
                         cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -450,7 +503,6 @@ private fun YouTubeLoginWebView(
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
-                            databaseEnabled = true
                             useWideViewPort = true
                             loadWithOverviewMode = true
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -482,7 +534,7 @@ private fun YouTubeLoginWebView(
                             }
                         }
 
-                        loadUrl(YOUTUBE_MUSIC_URL)
+                        loadUrl(GOOGLE_SIGN_IN_URL)
                         webViewRef = this
                     }
                 },

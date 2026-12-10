@@ -111,9 +111,13 @@ class RazorTunePlaybackService : MediaLibraryService() {
                         .setUri(localFile.toUri())
                         .build()
                 } else {
-                    val quality = currentAudioQuality
+                    val isVideo = RazorTuneApplication.instance.playbackController.isVideoMode.value
                     val stream = runBlocking(Dispatchers.IO) {
-                        repository.resolveAudioStream(videoId, quality)
+                        if (isVideo) {
+                            repository.resolveVideoStream(videoId)
+                        } else {
+                            repository.resolveAudioStream(videoId, currentAudioQuality)
+                        }
                     }
 
                     val mergedHeaders = LinkedHashMap<String, String>().apply {

@@ -3,6 +3,7 @@ package com.example.model
 import androidx.compose.runtime.Immutable
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class Track(
     val videoId: String,
     val title: String,
@@ -29,6 +30,7 @@ data class Track(
 }
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class PlaylistSummary(
     val id: String,
     val title: String,
@@ -39,6 +41,7 @@ data class PlaylistSummary(
 )
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class AlbumSummary(
     val browseId: String,
     val playlistId: String?,
@@ -49,12 +52,31 @@ data class AlbumSummary(
 )
 
 @Immutable
+@kotlinx.serialization.Serializable
 data class ArtistSummary(
     val id: String,
     val name: String,
     val subtitle: String? = null,
     val thumbnailUrl: String? = null,
 )
+
+@Immutable
+@kotlinx.serialization.Serializable
+data class RecentSearchItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val thumbnailUrl: String? = null,
+    val type: RecentItemType,
+)
+
+@kotlinx.serialization.Serializable
+enum class RecentItemType {
+    SONG,
+    ALBUM,
+    PLAYLIST,
+    ARTIST,
+}
 
 enum class SearchFilterOption(val label: String) {
     SONGS("Songs"),
@@ -155,6 +177,7 @@ data class HomeMoodChip(
 data class HomeFeedResult(
     val shelves: List<HomeShelf>,
     val moodChips: List<HomeMoodChip>,
+    val continuationToken: String? = null,
 )
 
 @Immutable

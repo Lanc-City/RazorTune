@@ -337,7 +337,7 @@ class InnerTubeRepository(
             val homeResult = homeDeferred.await()
             val exploreResult = exploreDeferred.await()
 
-            val (homeShelves, parsedChips) = homeResult.getOrDefault(Pair(emptyList(), emptyList()))
+            val (homeShelves, parsedChips, homeContinuationToken) = homeResult.getOrDefault(Triple(emptyList(), emptyList(), null))
             val exploreShelves = exploreResult.getOrDefault(emptyList())
 
             val combined = mutableListOf<HomeShelf>()
@@ -377,15 +377,30 @@ class InnerTubeRepository(
             HomeFeedResult(
                 shelves = finalShelves,
                 moodChips = mergedChips,
+                continuationToken = homeContinuationToken,
             )
         }
+    }
+
+    suspend fun fetchHomeContinuation(continuationToken: String): List<HomeShelf> = withContext(Dispatchers.IO) {
+        val signedIn = hasValidSapisidCookie()
+        val contResponse = innerTube.browse(
+            client = YouTubeClient.WEB_REMIX,
+            browseId = null,
+            params = null,
+            continuation = continuationToken,
+            setLogin = signedIn,
+        )
+        if (contResponse.status.value !in 200..299) return@withContext emptyList()
+        val contRoot = (json.parseToJsonElement(contResponse.bodyAsText()) as? JsonObject) ?: return@withContext emptyList()
+        parseShelvesFromRoot(contRoot, defaultTitle = "More Recommended")
     }
 
     private suspend fun fetchHomeShelvesAndMoodChips(
         browseId: String,
         params: String?,
         signedIn: Boolean,
-    ): Pair<List<HomeShelf>, List<HomeMoodChip>> {
+    ): Triple<List<HomeShelf>, List<HomeMoodChip>, String?> {
         innerTube.useLoginForBrowse = true
         val response = innerTube.browse(
             client = YouTubeClient.WEB_REMIX,
@@ -400,7 +415,8 @@ class InnerTubeRepository(
         val root = (json.parseToJsonElement(response.bodyAsText()) as? JsonObject) ?: JsonObject(emptyMap())
         val shelves = parseShelvesFromRoot(root, defaultTitle = defaultTitleForBrowseId(browseId))
         val chips = parseMoodChipsFromRoot(root)
-        return shelves to chips
+        val continuationToken = extractContinuationToken(root)
+        return Triple(shelves, chips, continuationToken)
     }
 
     private fun parseMoodChipsFromRoot(root: JsonObject): List<HomeMoodChip> {
@@ -1012,6 +1028,28 @@ class InnerTubeRepository(
         resolved
     }
 
+    suspend fun resolveVideoStream(videoId: String): ExtractedStream = withContext(Dispatchers.IO) {
+        val cacheKey = "$videoId:VIDEO"
+        val now = System.currentTimeMillis()
+        val cached = synchronized(resolvedStreamCache) {
+            resolvedStreamCache.get(cacheKey)
+        }
+        if (cached != null && now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) {
+            return@withContext cached.stream
+        }
+
+        val stream = runCatching {
+            extractor.extract(videoId, ContentHints(), emptySet(), AudioQuality.MP4)
+        }.getOrNull() ?: runCatching {
+            extractor.extract(videoId, ContentHints(), emptySet(), AudioQuality.HIGH)
+        }.getOrNull() ?: resolveAudioStream(videoId, AudioQualityMode.HIGH)
+
+        synchronized(resolvedStreamCache) {
+            resolvedStreamCache.put(cacheKey, CachedResolvedStream(stream, System.currentTimeMillis()))
+        }
+        stream
+    }
+
     suspend fun prewarmAudioStream(
         videoId: String,
         audioQuality: AudioQualityMode,
@@ -1163,6 +1201,75 @@ class InnerTubeRepository(
             source = source,
             isSynced = false,
         )
+    }
+
+    suspend fun fetchAutoplayRecommendations(videoId: String, limit: Int = 10): List<Track> = withContext(Dispatchers.IO) {
+        runCatching {
+            val signedIn = hasValidSapisidCookie()
+            innerTube.useLoginForBrowse = signedIn
+            val nextResponse = innerTube.next(
+                client = YouTubeClient.WEB_REMIX,
+                videoId = videoId,
+                playlistId = "RDAMVM$videoId",
+                playlistSetVideoId = null,
+                index = null,
+                params = null,
+                continuation = null,
+            )
+            val nextRoot = (json.parseToJsonElement(nextResponse.bodyAsText()) as? JsonObject)
+                ?: return@runCatching emptyList()
+
+            val responsiveItems = collectObjectsByKey(nextRoot, "musicResponsiveListItemRenderer")
+            val panelItems = collectObjectsByKey(nextRoot, "playlistPanelVideoRenderer")
+            val twoRowItems = collectObjectsByKey(nextRoot, "musicTwoRowItemRenderer")
+
+            val tracks = mutableListOf<Track>()
+            val seenVideoIds = mutableSetOf(videoId)
+
+            for (item in panelItems) {
+                val vId = (item["videoId"] as? JsonPrimitive)?.contentOrNull
+                if (!vId.isNullOrBlank() && seenVideoIds.add(vId)) {
+                    val title = extractRunsText(item["title"]).ifBlank { "Recommended Track" }
+                    val artist = extractRunsText(item["shortBylineText"]).ifBlank { "YouTube Music" }
+                    val thumbObj = collectObjectsByKey(item, "thumbnails").firstOrNull()
+                    val thumbUrl = ((thumbObj?.get("url") as? JsonPrimitive)?.contentOrNull)
+                        ?: "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
+                    val lengthText = extractRunsText(item["lengthText"])
+                    val durSec = parseDurationSeconds(lengthText)
+                    tracks += Track(
+                        videoId = vId,
+                        title = title,
+                        artist = artist,
+                        thumbnailUrl = thumbUrl,
+                        durationSeconds = durSec,
+                    )
+                }
+            }
+
+            for (item in responsiveItems) {
+                val parsed = parseTrackFromResponsiveItem(item)
+                if (parsed != null && seenVideoIds.add(parsed.videoId)) {
+                    tracks += parsed
+                }
+            }
+
+            for (item in twoRowItems) {
+                val parsed = parseTrackFromTwoRowItem(item, defaultArtist = "YouTube Music")
+                if (parsed != null && seenVideoIds.add(parsed.videoId)) {
+                    tracks += parsed
+                }
+            }
+
+            if (tracks.isEmpty()) {
+                val homeFeed = runCatching { fetchHomeFeed() }.getOrNull()
+                val fallbackTracks = homeFeed?.shelves?.flatMap { shelf ->
+                    shelf.items.filterIsInstance<HomeCardItem.TrackCard>().map { it.track }
+                } ?: emptyList()
+                fallbackTracks.filter { seenVideoIds.add(it.videoId) }
+            } else {
+                tracks
+            }
+        }.getOrDefault(emptyList()).take(limit)
     }
 
     suspend fun setLikeStatus(videoId: String, like: Boolean): Boolean = withContext(Dispatchers.IO) {

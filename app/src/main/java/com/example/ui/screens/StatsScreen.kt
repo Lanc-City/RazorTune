@@ -236,7 +236,7 @@ fun StatsScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("stats_dashboard_list"),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 144.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         item(key = "hero_total_time") {
