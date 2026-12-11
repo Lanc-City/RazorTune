@@ -21,10 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -47,10 +48,10 @@ import com.example.R
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
     onOpenLicenses: () -> Unit = {},
     onOpenGitHub: () -> Unit = {},
-    modifier: Modifier = Modifier,
-    appVersion: String = "1.12.9 (Release)",
+    appVersion: String = "1.12.12 (Release)",
 ) {
     Column(
         modifier = modifier
@@ -148,7 +149,7 @@ fun AboutScreen(
                         text = "A high-performance, dark-aesthetic YouTube Music streaming client built with Jetpack Compose & InnerTube.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -165,7 +166,7 @@ fun AboutScreen(
                     icon = Icons.Rounded.Code,
                     iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    trailingIcon = Icons.Rounded.OpenInNew,
+                    trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = onOpenGitHub,
                     testTag = "about_github_card",
                 )

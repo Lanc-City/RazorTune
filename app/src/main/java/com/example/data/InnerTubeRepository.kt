@@ -654,32 +654,6 @@ class InnerTubeRepository(
             ?.get("musicPlayButtonRenderer") as? JsonObject)
             ?.let { it["playNavigationEndpoint"] as? JsonObject }
 
-        val watchEndpoint = (navEndpoint?.get("watchEndpoint") as? JsonObject)
-            ?: (overlayWatchEndpoint?.get("watchEndpoint") as? JsonObject)
-        val videoId = (watchEndpoint?.get("videoId") as? JsonPrimitive)?.contentOrNull
-        if (!videoId.isNullOrBlank()) {
-            val subtitleParts = rawSubtitle.split("•", "·")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            val cleanArtist = subtitleParts.firstOrNull { part ->
-                val lower = part.lowercase(Locale.US)
-                lower != "song" &&
-                        lower != "video" &&
-                        !lower.endsWith("plays") &&
-                        !lower.endsWith("views")
-            } ?: subtitleParts.firstOrNull() ?: "YouTube Music"
-
-            return HomeCardItem.TrackCard(
-                track = Track(
-                    videoId = videoId,
-                    title = title,
-                    artist = cleanArtist,
-                    thumbnailUrl = thumbnailUrl,
-                ),
-                subtitleOverride = rawSubtitle.ifBlank { cleanArtist },
-            )
-        }
-
         val browseEndpoint = navEndpoint?.get("browseEndpoint") as? JsonObject
         val browseId = (browseEndpoint?.get("browseId") as? JsonPrimitive)?.contentOrNull
         if (!browseId.isNullOrBlank()) {
@@ -705,6 +679,32 @@ class InnerTubeRepository(
                     isAlbum = isAlbum,
                 )
             }
+        }
+
+        val watchEndpoint = (navEndpoint?.get("watchEndpoint") as? JsonObject)
+            ?: (overlayWatchEndpoint?.get("watchEndpoint") as? JsonObject)
+        val videoId = (watchEndpoint?.get("videoId") as? JsonPrimitive)?.contentOrNull
+        if (!videoId.isNullOrBlank()) {
+            val subtitleParts = rawSubtitle.split("•", "·")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val cleanArtist = subtitleParts.firstOrNull { part ->
+                val lower = part.lowercase(Locale.US)
+                lower != "song" &&
+                        lower != "video" &&
+                        !lower.endsWith("plays") &&
+                        !lower.endsWith("views")
+            } ?: subtitleParts.firstOrNull() ?: "YouTube Music"
+
+            return HomeCardItem.TrackCard(
+                track = Track(
+                    videoId = videoId,
+                    title = title,
+                    artist = cleanArtist,
+                    thumbnailUrl = thumbnailUrl,
+                ),
+                subtitleOverride = rawSubtitle.ifBlank { cleanArtist },
+            )
         }
 
         val watchPlaylistEndpoint = (navEndpoint?.get("watchPlaylistEndpoint") as? JsonObject)
@@ -921,8 +921,8 @@ class InnerTubeRepository(
         )
         val root = (json.parseToJsonElement(response.bodyAsText()) as? JsonObject) ?: JsonObject(emptyMap())
         val header = extractPlaylistHeader(root)
-        val tracks = mutableListOf<Track>()
-        tracks += extractTracksFromNode(root)
+        val rawTracks = mutableListOf<Track>()
+        rawTracks += extractTracksFromNode(root)
 
         var continuation = extractContinuationToken(root)
         var pageCount = 0
@@ -939,15 +939,27 @@ class InnerTubeRepository(
             val contRoot = (json.parseToJsonElement(contResponse.bodyAsText()) as? JsonObject) ?: break
             val more = extractTracksFromNode(contRoot)
             if (more.isEmpty()) break
-            tracks += more
+            rawTracks += more
             continuation = extractContinuationToken(contRoot)
         }
+
+        val fallbackThumb = header.thumbnailUrl?.takeIf { it.isNotBlank() }
+        val fallbackAlbum = header.title?.takeIf { it.isNotBlank() }
+
+        val enrichedTracks = rawTracks
+            .distinctBy { it.videoId }
+            .map { track ->
+                track.copy(
+                    thumbnailUrl = track.thumbnailUrl?.takeIf { it.isNotBlank() } ?: fallbackThumb,
+                    album = track.album?.takeIf { it.isNotBlank() } ?: fallbackAlbum,
+                )
+            }
 
         return PlaylistDetailData(
             title = header.title,
             subtitle = header.subtitle,
             thumbnailUrl = header.thumbnailUrl,
-            tracks = tracks.distinctBy { it.videoId },
+            tracks = enrichedTracks,
         )
     }
 

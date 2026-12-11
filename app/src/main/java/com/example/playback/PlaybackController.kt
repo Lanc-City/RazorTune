@@ -2,7 +2,6 @@ package com.example.playback
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -71,7 +70,8 @@ class PlaybackController(private val context: Context) {
             val isPlaying = controller.isPlaying
             val currentItem = controller.currentMediaItem
             if (currentItem != null) {
-                controller.setMediaItem(currentItem, currentPos)
+                val hydratedItem = ensureItemArtwork(currentItem)
+                controller.setMediaItem(hydratedItem, currentPos)
                 controller.prepare()
                 controller.playWhenReady = isPlaying
             }
@@ -229,6 +229,7 @@ class PlaybackController(private val context: Context) {
         flushListeningSession(resetBelowThreshold = true)
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         activeQueue = tracks
+        lastAutoplaySeedId = null
 
         val mediaItems = tracks.map { track -> track.toMediaItem() }
         val selectedTrack = tracks[safeIndex]
@@ -269,6 +270,7 @@ class PlaybackController(private val context: Context) {
             accumulatedListenMs = 0L
         }
         activeQueue = tracks
+        lastAutoplaySeedId = null
 
         val controller = mediaController
         _playbackState.update {
@@ -482,6 +484,10 @@ class PlaybackController(private val context: Context) {
                     checkAndTriggerAutoplay(controller)
                 }
 
+                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                    syncFromController(controller)
+                }
+
                 override fun onRepeatModeChanged(repeatMode: Int) {
                     _repeatMode.value = repeatMode
                     syncFromController(controller)
@@ -519,8 +525,7 @@ class PlaybackController(private val context: Context) {
         }
 
         val index = controller.currentMediaItemIndex
-        val currentTrack = activeQueue.getOrNull(index)
-            ?: controller.currentMediaItem?.toTrackFallback()
+        val currentTrack = resolveCurrentTrack(controller, index)
         val reportedDuration = controller.duration.takeIf { it > 0L }
             ?: ((currentTrack?.durationSeconds ?: 0) * 1000L)
 
@@ -540,6 +545,34 @@ class PlaybackController(private val context: Context) {
                 hasPrevious = controller.hasPreviousMediaItem() || controller.currentPosition > 3_500L,
             )
         }
+    }
+
+    private fun resolveCurrentTrack(controller: MediaController, index: Int): Track? {
+        val queuedTrack = activeQueue.getOrNull(index)
+        val fallbackTrack = controller.currentMediaItem?.toTrackFallback()
+        return when {
+            queuedTrack != null && fallbackTrack != null -> queuedTrack.copy(
+                thumbnailUrl = queuedTrack.thumbnailUrl ?: fallbackTrack.thumbnailUrl,
+                album = queuedTrack.album ?: fallbackTrack.album,
+            )
+            queuedTrack != null -> queuedTrack
+            else -> fallbackTrack
+        }
+    }
+
+    private fun ensureItemArtwork(item: MediaItem): MediaItem {
+        if (item.mediaMetadata.artworkUri != null) return item
+        val fallbackUrl = activeQueue.firstOrNull { it.videoId == item.mediaId }?.thumbnailUrl
+            ?: RazorTuneApplication.instance.downloadManager.downloadedTracks.value
+                .firstOrNull { it.videoId == item.mediaId }
+                ?.thumbnailUrl
+        val uri = fallbackUrl?.takeIf { it.isNotBlank() }?.toUri() ?: return item
+        val updatedMetadata = item.mediaMetadata.buildUpon()
+            .setArtworkUri(uri)
+            .build()
+        return item.buildUpon()
+            .setMediaMetadata(updatedMetadata)
+            .build()
     }
 
     private fun startTicker(controller: MediaController) {
@@ -631,7 +664,7 @@ class PlaybackController(private val context: Context) {
             .setTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
-            .setArtworkUri(thumbnailUrl?.toUri())
+            .setArtworkUri(thumbnailUrl?.takeIf { it.isNotBlank() }?.toUri())
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -647,13 +680,17 @@ class PlaybackController(private val context: Context) {
 
     private fun MediaItem.toTrackFallback(): Track {
         val meta = mediaMetadata
+        val queueMatch = activeQueue.firstOrNull { it.videoId == mediaId }
+        val resolvedArtwork = meta.artworkUri?.toString()?.takeIf { it.isNotBlank() }
+            ?: queueMatch?.thumbnailUrl
         return Track(
             videoId = mediaId,
-            title = meta.title?.toString().orEmpty().ifBlank { "Untitled Track" },
-            artist = meta.artist?.toString().orEmpty().ifBlank { "YouTube Music" },
-            album = meta.albumTitle?.toString(),
-            durationSeconds = meta.extras?.getInt(EXTRA_DURATION_SEC)?.takeIf { it > 0 },
-            thumbnailUrl = meta.artworkUri?.toString(),
+            title = meta.title?.toString().orEmpty().ifBlank { queueMatch?.title ?: "Untitled Track" },
+            artist = meta.artist?.toString().orEmpty().ifBlank { queueMatch?.artist ?: "YouTube Music" },
+            album = meta.albumTitle?.toString() ?: queueMatch?.album,
+            durationSeconds = meta.extras?.getInt(EXTRA_DURATION_SEC)?.takeIf { it > 0 }
+                ?: queueMatch?.durationSeconds,
+            thumbnailUrl = resolvedArtwork,
         )
     }
 

@@ -13,11 +13,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
@@ -30,6 +32,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.RazorTuneApplication
 import com.example.data.AudioQualityMode
+import com.example.model.AlbumSummary
 import com.example.model.HomeCardItem
 import com.example.model.PlaylistSummary
 import com.example.model.SearchFilterOption
@@ -43,7 +46,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -60,9 +65,20 @@ class RazorTunePlaybackService : MediaLibraryService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val playlistCache = ConcurrentHashMap<String, PlaylistSummary>()
+    private val albumCache = ConcurrentHashMap<String, AlbumSummary>()
     private val playlistTracksCache = ConcurrentHashMap<String, List<Track>>()
     private val trackCache = ConcurrentHashMap<String, Track>()
     private val searchResultsCache = ConcurrentHashMap<String, List<Track>>()
+    private val searchAlbumsCache = ConcurrentHashMap<String, List<AlbumSummary>>()
+
+    // Tracks which browsed container (playlist/album ID, TAB_LIKED_ID, TAB_DOWNLOADED_ID, etc.) each videoId came from
+    private val trackOriginCache = ConcurrentHashMap<String, TrackOrigin>()
+
+    @Volatile
+    private var lastBrowsedTracks: List<Track> = emptyList()
+
+    @Volatile
+    private var lastBrowsedOrigin: TrackOrigin? = null
 
     @Volatile
     private var homeTracksCache: List<Track> = emptyList()
@@ -75,6 +91,12 @@ class RazorTunePlaybackService : MediaLibraryService() {
 
     @Volatile
     private var currentAudioQuality: AudioQualityMode = AudioQualityMode.HIGH
+
+    private data class TrackOrigin(
+        val playlistId: String? = null,
+        val sourceTag: String? = null,
+        val searchQuery: String? = null,
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -106,7 +128,7 @@ class RazorTunePlaybackService : MediaLibraryService() {
                     ?: throw IllegalArgumentException("Missing videoId in media URI: ${dataSpec.uri}")
 
                 val localFile = downloadManager.getDownloadedFile(videoId)
-                if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                if (localFile?.let { it.exists() && it.length() > 0L } == true) {
                     dataSpec.buildUpon()
                         .setUri(localFile.toUri())
                         .build()
@@ -169,9 +191,9 @@ class RazorTunePlaybackService : MediaLibraryService() {
         )
 
         serviceScope.launch(Dispatchers.Main.immediate) {
-            RazorTuneApplication.instance.performanceStore.settingsFlow.collect { settings ->
-                currentAudioQuality = settings.audioQuality
-                exoPlayer?.skipSilenceEnabled = settings.skipSilence
+            RazorTuneApplication.instance.performanceStore.settingsFlow.collect { (audioQuality, skipSilence) ->
+                currentAudioQuality = audioQuality
+                exoPlayer?.skipSilenceEnabled = skipSilence
             }
         }
 
@@ -185,11 +207,16 @@ class RazorTunePlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val bitmapLoader = CacheBitmapLoader(
+            DataSourceBitmapLoader(DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get(), upstreamDataSourceFactory),
+        )
+
         val initialLiked = playbackController.isTrackLiked(
             playbackController.playbackState.value.currentTrack?.videoId,
         )
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, RazorTuneLibraryCallback())
             .setSessionActivity(sessionActivityPendingIntent)
+            .setBitmapLoader(bitmapLoader)
             .setCustomLayout(listOf(buildLikeCommandButton(initialLiked)))
             .build()
 
@@ -207,8 +234,14 @@ class RazorTunePlaybackService : MediaLibraryService() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun buildLikeCommandButton(isLiked: Boolean): CommandButton {
-        return CommandButton.Builder()
+        val iconConstant = if (isLiked) {
+            CommandButton.ICON_HEART_FILLED
+        } else {
+            CommandButton.ICON_UNDEFINED
+        }
+        return CommandButton.Builder(iconConstant)
             .setDisplayName(if (isLiked) "Liked" else "Like")
             .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
             .setIconResId(if (isLiked) R.drawable.ic_favorite_filled else R.drawable.ic_favorite_border)
@@ -247,6 +280,16 @@ class RazorTunePlaybackService : MediaLibraryService() {
         exoPlayer = null
         mediaLibrarySession = null
         super.onDestroy()
+    }
+
+    private fun recordBrowsedTracks(tracks: List<Track>, origin: TrackOrigin) {
+        if (tracks.isEmpty()) return
+        lastBrowsedTracks = tracks
+        lastBrowsedOrigin = origin
+        tracks.forEach { track ->
+            trackCache[track.videoId] = track
+            trackOriginCache[track.videoId] = origin
+        }
     }
 
     private inner class RazorTuneLibraryCallback : MediaLibrarySession.Callback {
@@ -368,20 +411,31 @@ class RazorTunePlaybackService : MediaLibraryService() {
                                         )
                                     }
                                     is HomeCardItem.CollectionCard -> {
-                                        val summary = PlaylistSummary(
-                                            id = card.id,
-                                            title = card.title,
-                                            subtitle = card.subtitle,
-                                            thumbnailUrl = card.thumbnailUrl,
-                                        )
-                                        playlistCache[card.id] = summary
+                                        if (card.isAlbum) {
+                                            albumCache[card.id] = AlbumSummary(
+                                                browseId = card.id,
+                                                playlistId = null,
+                                                title = card.title,
+                                                artist = card.subtitle,
+                                                thumbnailUrl = card.thumbnailUrl,
+                                            )
+                                        } else {
+                                            playlistCache[card.id] = PlaylistSummary(
+                                                id = card.id,
+                                                title = card.title,
+                                                subtitle = card.subtitle,
+                                                thumbnailUrl = card.thumbnailUrl,
+                                            )
+                                        }
                                         items += card.toBrowsableMediaItem(groupTitle = shelf.title)
                                     }
                                 }
                             }
                         }
 
-                        homeTracksCache = homeTracks.distinctBy { it.videoId }
+                        val distinctHome = homeTracks.distinctBy { it.videoId }
+                        homeTracksCache = distinctHome
+                        recordBrowsedTracks(distinctHome, TrackOrigin(sourceTag = TAB_HOME_ID))
                         val dedupedItems = items.distinctBy { it.mediaId }
                         LibraryResult.ofItemList(paginate(dedupedItems, page, pageSize), params)
                     }
@@ -412,9 +466,38 @@ class RazorTunePlaybackService : MediaLibraryService() {
                         }
                         val tracks = getOrFetchPlaylistTracks(LIKED_PLAYLIST_ID)
                         likedTracksCache = tracks
-                        tracks.forEach { track -> trackCache[track.videoId] = track }
+                        recordBrowsedTracks(
+                            tracks,
+                            TrackOrigin(playlistId = LIKED_PLAYLIST_ID, sourceTag = TAB_LIKED_ID),
+                        )
                         val items = tracks.map {
                             it.toPlayableMediaItem(playlistId = LIKED_PLAYLIST_ID, sourceTag = TAB_LIKED_ID)
+                        }
+                        LibraryResult.ofItemList(paginate(items, page, pageSize), params)
+                    }
+
+                    parentId.startsWith(SEARCH_ALBUMS_PREFIX) -> {
+                        ensureAuthReady()
+                        val query = parentId.removePrefix(SEARCH_ALBUMS_PREFIX).trim()
+                        val albums = searchAlbumsCache[query] ?: searchAlbumsViaRepository(query).also {
+                            searchAlbumsCache[query] = it
+                        }
+                        val items = albums.map { album ->
+                            albumCache[album.browseId] = album
+                            album.toBrowsableMediaItem()
+                        }
+                        LibraryResult.ofItemList(paginate(items, page, pageSize), params)
+                    }
+
+                    parentId.startsWith(SEARCH_SONGS_PREFIX) -> {
+                        ensureAuthReady()
+                        val query = parentId.removePrefix(SEARCH_SONGS_PREFIX).trim()
+                        val tracks = searchResultsCache[query] ?: searchSongsViaRepository(query).also {
+                            searchResultsCache[query] = it
+                        }
+                        recordBrowsedTracks(tracks, TrackOrigin(searchQuery = query))
+                        val items = tracks.map {
+                            it.toPlayableMediaItem(searchQueryTag = query)
                         }
                         LibraryResult.ofItemList(paginate(items, page, pageSize), params)
                     }
@@ -423,6 +506,10 @@ class RazorTunePlaybackService : MediaLibraryService() {
                         ensureAuthReady()
                         val playlistId = parentId.removePrefix(PLAYLIST_PREFIX)
                         val tracks = getOrFetchPlaylistTracks(playlistId)
+                        recordBrowsedTracks(
+                            tracks,
+                            TrackOrigin(playlistId = playlistId, sourceTag = parentId),
+                        )
                         val items = tracks.map {
                             it.toPlayableMediaItem(playlistId = playlistId, sourceTag = parentId)
                         }
@@ -434,8 +521,9 @@ class RazorTunePlaybackService : MediaLibraryService() {
                             downloadManager.refreshExistingDownloads()
                         }
                         val tracks = downloadManager.downloadedTracks.value.map { it.toTrack() }
+                        tracks.forEach { trackCache.putIfAbsent(it.videoId, it) }
                         downloadedTracksCache = tracks
-                        tracks.forEach { track -> trackCache[track.videoId] = track }
+                        recordBrowsedTracks(tracks, TrackOrigin(sourceTag = TAB_DOWNLOADED_ID))
                         val items = tracks.map {
                             it.toPlayableMediaItem(sourceTag = TAB_DOWNLOADED_ID)
                         }
@@ -468,16 +556,27 @@ class RazorTunePlaybackService : MediaLibraryService() {
                 mediaId == TAB_LIKED_ID -> LibraryResult.ofItem(buildLikedTabMediaItem(), null)
                 mediaId == TAB_DOWNLOADED_ID -> LibraryResult.ofItem(buildDownloadedTabMediaItem(), null)
                 mediaId == INFO_SIGN_IN_ID -> LibraryResult.ofItem(buildSignInNoticeMediaItem(), null)
+                mediaId.startsWith(SEARCH_ALBUMS_PREFIX) -> {
+                    val query = mediaId.removePrefix(SEARCH_ALBUMS_PREFIX).trim()
+                    LibraryResult.ofItem(buildSearchAlbumsFolderMediaItem(query), null)
+                }
+                mediaId.startsWith(SEARCH_SONGS_PREFIX) -> {
+                    val query = mediaId.removePrefix(SEARCH_SONGS_PREFIX).trim()
+                    LibraryResult.ofItem(buildSearchSongsFolderMediaItem(query), null)
+                }
                 mediaId.startsWith(PLAYLIST_PREFIX) -> {
-                    val playlistId = mediaId.removePrefix(PLAYLIST_PREFIX)
-                    val cached = playlistCache[playlistId]
+                    val collectionId = mediaId.removePrefix(PLAYLIST_PREFIX)
+                    albumCache[collectionId]?.let { album ->
+                        return@futureFromSuspend LibraryResult.ofItem(album.toBrowsableMediaItem(), null)
+                    }
+                    val cachedPlaylist = playlistCache[collectionId]
                         ?: runCatching {
                             ensureAuthReady()
-                            repository.fetchLibraryPlaylists().firstOrNull { it.id == playlistId }
+                            repository.fetchLibraryPlaylists().firstOrNull { it.id == collectionId }
                         }.getOrNull()
-                    if (cached != null) {
-                        playlistCache[cached.id] = cached
-                        LibraryResult.ofItem(cached.toBrowsableMediaItem(), null)
+                    if (cachedPlaylist != null) {
+                        playlistCache[cachedPlaylist.id] = cachedPlaylist
+                        LibraryResult.ofItem(cachedPlaylist.toBrowsableMediaItem(), null)
                     } else {
                         LibraryResult.ofError(
                             SessionError(SessionError.ERROR_BAD_VALUE, "Playlist not found: $mediaId"),
@@ -491,7 +590,15 @@ class RazorTunePlaybackService : MediaLibraryService() {
                             ?.toTrack()
                     if (track != null) {
                         trackCache[track.videoId] = track
-                        LibraryResult.ofItem(track.toPlayableMediaItem(), null)
+                        val origin = trackOriginCache[mediaId]
+                        LibraryResult.ofItem(
+                            track.toPlayableMediaItem(
+                                playlistId = origin?.playlistId,
+                                sourceTag = origin?.sourceTag,
+                                searchQueryTag = origin?.searchQuery,
+                            ),
+                            null,
+                        )
                     } else {
                         LibraryResult.ofError(
                             SessionError(SessionError.ERROR_BAD_VALUE, "Track not found: $mediaId"),
@@ -514,10 +621,13 @@ class RazorTunePlaybackService : MediaLibraryService() {
             }
             runCatching {
                 ensureAuthReady()
-                val tracks = searchSongsViaRepository(trimmed)
+                val (tracks, albums) = searchSongsAndAlbums(trimmed)
                 searchResultsCache[trimmed] = tracks
-                tracks.forEach { track -> trackCache[track.videoId] = track }
-                session.notifySearchResultChanged(browser, query, tracks.size, params)
+                searchAlbumsCache[trimmed] = albums
+                recordBrowsedTracks(tracks, TrackOrigin(searchQuery = trimmed))
+                val folderCount = (if (albums.isNotEmpty()) 1 else 0) + (if (tracks.isNotEmpty()) 1 else 0)
+                val totalCount = folderCount + albums.size + tracks.size
+                session.notifySearchResultChanged(browser, query, totalCount, params)
                 LibraryResult.ofVoid(params)
             }.getOrElse { err ->
                 LibraryResult.ofError(
@@ -543,15 +653,38 @@ class RazorTunePlaybackService : MediaLibraryService() {
             }
             runCatching {
                 ensureAuthReady()
-                val tracks = searchResultsCache[trimmed] ?: searchSongsViaRepository(trimmed).also { found ->
-                    searchResultsCache[trimmed] = found
-                    found.forEach { track -> trackCache[track.videoId] = track }
+                val cachedTracks = searchResultsCache[trimmed]
+                val cachedAlbums = searchAlbumsCache[trimmed]
+                val (tracks, albums) = if (cachedTracks != null && cachedAlbums != null) {
+                    cachedTracks to cachedAlbums
+                } else {
+                    searchSongsAndAlbums(trimmed).also { (foundTracks, foundAlbums) ->
+                        searchResultsCache[trimmed] = foundTracks
+                        searchAlbumsCache[trimmed] = foundAlbums
+                    }
                 }
-                val items = tracks.map {
+                recordBrowsedTracks(tracks, TrackOrigin(searchQuery = trimmed))
+                albums.forEach { album ->
+                    albumCache[album.browseId] = album
+                }
+
+                // Filter "chips" as browsable folders at the top of search results
+                val filterFolders = buildList {
+                    if (albums.isNotEmpty()) {
+                        add(buildSearchAlbumsFolderMediaItem(trimmed, albums.size))
+                    }
+                    if (tracks.isNotEmpty()) {
+                        add(buildSearchSongsFolderMediaItem(trimmed, tracks.size))
+                    }
+                }
+
+                val albumItems = albums.map { it.toBrowsableMediaItem() }
+                val trackItems = tracks.map {
                     it.toPlayableMediaItem(searchQueryTag = trimmed)
                 }
+                val combinedItems = (filterFolders + albumItems + trackItems).distinctBy { it.mediaId }
                 val effectivePageSize = maxOf(pageSize, 100)
-                LibraryResult.ofItemList(paginate(items, page, effectivePageSize), params)
+                LibraryResult.ofItemList(paginate(combinedItems, page, effectivePageSize), params)
             }.getOrElse { err ->
                 LibraryResult.ofError(
                     SessionError(
@@ -589,6 +722,10 @@ class RazorTunePlaybackService : MediaLibraryService() {
                 if (mediaId.startsWith(PLAYLIST_PREFIX)) {
                     val playlistId = mediaId.removePrefix(PLAYLIST_PREFIX)
                     val tracks = getOrFetchPlaylistTracks(playlistId)
+                    recordBrowsedTracks(
+                        tracks,
+                        TrackOrigin(playlistId = playlistId, sourceTag = mediaId),
+                    )
                     val items = tracks.map {
                         it.toPlayableMediaItem(playlistId = playlistId, sourceTag = mediaId)
                     }
@@ -599,18 +736,44 @@ class RazorTunePlaybackService : MediaLibraryService() {
                 if (mediaId.isBlank() && !requestSearchQuery.isNullOrBlank()) {
                     val tracks = searchSongsViaRepository(requestSearchQuery)
                     searchResultsCache[requestSearchQuery] = tracks
-                    tracks.forEach { trackCache[it.videoId] = it }
+                    recordBrowsedTracks(tracks, TrackOrigin(searchQuery = requestSearchQuery))
                     val items = tracks.map { it.toPlayableMediaItem(searchQueryTag = requestSearchQuery) }
                     syncQueueWithPlaybackController(tracks, 0)
                     return@futureFromSuspend MediaSession.MediaItemsWithStartPosition(items, 0, safeStartPosition)
                 }
 
-                val playlistId = extras?.getString(EXTRA_PLAYLIST_ID)
+                // Android Auto strips mediaMetadata.extras when sending a tapped track back to onSetMediaItems.
+                // Resolve origin from extras first, then fall back to the cached origin or active browsed list.
+                val cachedOrigin = trackOriginCache[mediaId]
+                val playlistId = extras?.getString(EXTRA_PLAYLIST_ID) ?: cachedOrigin?.playlistId
+                val sourceTag = extras?.getString(EXTRA_SOURCE_TAG) ?: cachedOrigin?.sourceTag
+                val searchTag = extras?.getString(EXTRA_SEARCH_QUERY) ?: cachedOrigin?.searchQuery
+
+                // 1. Check the exact list the user was just browsing on Android Auto
+                val browsedSnapshot = lastBrowsedTracks
+                val browsedIdx = browsedSnapshot.indexOfFirst { it.videoId == mediaId }
+                if (browsedIdx >= 0 && browsedSnapshot.size > 1) {
+                    val origin = lastBrowsedOrigin
+                    val items = browsedSnapshot.map {
+                        it.toPlayableMediaItem(
+                            playlistId = origin?.playlistId,
+                            sourceTag = origin?.sourceTag,
+                            searchQueryTag = origin?.searchQuery,
+                        )
+                    }
+                    syncQueueWithPlaybackController(browsedSnapshot, browsedIdx)
+                    return@futureFromSuspend MediaSession.MediaItemsWithStartPosition(items, browsedIdx, safeStartPosition)
+                }
+
+                // 2. Resolve from album or playlist ID (including Liked / Favorites "LM")
                 if (!playlistId.isNullOrBlank()) {
                     val tracks = getOrFetchPlaylistTracks(playlistId)
                     if (tracks.isNotEmpty()) {
                         val items = tracks.map {
-                            it.toPlayableMediaItem(playlistId = playlistId, sourceTag = "$PLAYLIST_PREFIX$playlistId")
+                            it.toPlayableMediaItem(
+                                playlistId = playlistId,
+                                sourceTag = sourceTag ?: "$PLAYLIST_PREFIX$playlistId",
+                            )
                         }
                         val idx = tracks.indexOfFirst { it.videoId == mediaId }.coerceAtLeast(0)
                         syncQueueWithPlaybackController(tracks, idx)
@@ -618,27 +781,20 @@ class RazorTunePlaybackService : MediaLibraryService() {
                     }
                 }
 
-                val sourceTag = extras?.getString(EXTRA_SOURCE_TAG)
-                if (sourceTag == TAB_HOME_ID) {
-                    val tracks = getOrFetchHomeTracks()
-                    if (tracks.isNotEmpty()) {
-                        val items = tracks.map { it.toPlayableMediaItem(sourceTag = TAB_HOME_ID) }
-                        val idx = tracks.indexOfFirst { it.videoId == mediaId }.coerceAtLeast(0)
-                        syncQueueWithPlaybackController(tracks, idx)
-                        return@futureFromSuspend MediaSession.MediaItemsWithStartPosition(items, idx, safeStartPosition)
-                    }
-                }
-
+                // 3. Resolve from Liked / Favorites tab
                 if (sourceTag == TAB_LIKED_ID) {
                     val tracks = likedTracksCache.ifEmpty { getOrFetchPlaylistTracks(LIKED_PLAYLIST_ID) }
                     if (tracks.isNotEmpty()) {
-                        val items = tracks.map { it.toPlayableMediaItem(playlistId = LIKED_PLAYLIST_ID, sourceTag = TAB_LIKED_ID) }
+                        val items = tracks.map {
+                            it.toPlayableMediaItem(playlistId = LIKED_PLAYLIST_ID, sourceTag = TAB_LIKED_ID)
+                        }
                         val idx = tracks.indexOfFirst { it.videoId == mediaId }.coerceAtLeast(0)
                         syncQueueWithPlaybackController(tracks, idx)
                         return@futureFromSuspend MediaSession.MediaItemsWithStartPosition(items, idx, safeStartPosition)
                     }
                 }
 
+                // 4. Resolve from Downloaded tab
                 if (sourceTag == TAB_DOWNLOADED_ID) {
                     val tracks = downloadManager.downloadedTracks.value
                         .map { it.toTrack() }
@@ -651,7 +807,18 @@ class RazorTunePlaybackService : MediaLibraryService() {
                     }
                 }
 
-                val searchTag = extras?.getString(EXTRA_SEARCH_QUERY)
+                // 5. Resolve from Home tab
+                if (sourceTag == TAB_HOME_ID) {
+                    val tracks = getOrFetchHomeTracks()
+                    if (tracks.isNotEmpty()) {
+                        val items = tracks.map { it.toPlayableMediaItem(sourceTag = TAB_HOME_ID) }
+                        val idx = tracks.indexOfFirst { it.videoId == mediaId }.coerceAtLeast(0)
+                        syncQueueWithPlaybackController(tracks, idx)
+                        return@futureFromSuspend MediaSession.MediaItemsWithStartPosition(items, idx, safeStartPosition)
+                    }
+                }
+
+                // 6. Resolve from Search results
                 if (!searchTag.isNullOrBlank()) {
                     val tracks = searchResultsCache[searchTag].orEmpty()
                     if (tracks.isNotEmpty()) {
@@ -671,7 +838,9 @@ class RazorTunePlaybackService : MediaLibraryService() {
             }
             if (resolved.isNotEmpty()) {
                 val resolvedTracks = resolved.map { item ->
-                    trackCache[item.mediaId] ?: item.toTrackFallback()
+                    val cached = trackCache[item.mediaId]
+                    val fallback = item.toTrackFallback()
+                    cached?.copy(thumbnailUrl = cached.thumbnailUrl ?: fallback.thumbnailUrl) ?: fallback
                 }
                 syncQueueWithPlaybackController(resolvedTracks, safeIndex)
             }
@@ -688,6 +857,24 @@ class RazorTunePlaybackService : MediaLibraryService() {
         private suspend fun searchSongsViaRepository(query: String): List<Track> =
             repository.search(query, SearchFilterOption.SONGS)
                 .mapNotNull { (it as? SearchResultItem.SongResult)?.track }
+
+        private suspend fun searchAlbumsViaRepository(query: String): List<AlbumSummary> =
+            repository.search(query, SearchFilterOption.ALBUMS)
+                .asSequence()
+                .mapNotNull { (it as? SearchResultItem.AlbumResult)?.album }
+                .distinctBy { it.browseId }
+                .toList()
+
+        private suspend fun searchSongsAndAlbums(query: String): Pair<List<Track>, List<AlbumSummary>> =
+            coroutineScope {
+                val songsDeferred = async {
+                    runCatching { searchSongsViaRepository(query) }.getOrDefault(emptyList())
+                }
+                val albumsDeferred = async {
+                    runCatching { searchAlbumsViaRepository(query) }.getOrDefault(emptyList())
+                }
+                songsDeferred.await() to albumsDeferred.await()
+            }
 
         private suspend fun getOrFetchHomeTracks(): List<Track> {
             val cached = homeTracksCache
@@ -719,26 +906,39 @@ class RazorTunePlaybackService : MediaLibraryService() {
                     id.isBlank() && !searchQuery.isNullOrBlank() -> {
                         val tracks = searchSongsViaRepository(searchQuery)
                         searchResultsCache[searchQuery] = tracks
-                        tracks.forEach { trackCache[it.videoId] = it }
+                        recordBrowsedTracks(tracks, TrackOrigin(searchQuery = searchQuery))
                         resolved += tracks.map { it.toPlayableMediaItem(searchQueryTag = searchQuery) }
                     }
                     id.isNotBlank() -> {
                         val cached = trackCache[id]
+                        val origin = trackOriginCache[id]
                         if (cached != null) {
                             resolved += cached.toPlayableMediaItem(
-                                playlistId = item.mediaMetadata.extras?.getString(EXTRA_PLAYLIST_ID),
-                                sourceTag = item.mediaMetadata.extras?.getString(EXTRA_SOURCE_TAG),
-                                searchQueryTag = item.mediaMetadata.extras?.getString(EXTRA_SEARCH_QUERY),
+                                playlistId = item.mediaMetadata.extras?.getString(EXTRA_PLAYLIST_ID) ?: origin?.playlistId,
+                                sourceTag = item.mediaMetadata.extras?.getString(EXTRA_SOURCE_TAG) ?: origin?.sourceTag,
+                                searchQueryTag = item.mediaMetadata.extras?.getString(EXTRA_SEARCH_QUERY) ?: origin?.searchQuery,
                             )
                         } else {
                             val localFile = downloadManager.getDownloadedFile(id)
-                            val targetUri = if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+                            val targetUri = if (localFile?.let { it.exists() && it.length() > 0L } == true) {
                                 localFile.toUri()
                             } else {
                                 item.localConfiguration?.uri ?: buildMediaUri(id)
                             }
+                            val artworkUri = item.mediaMetadata.artworkUri
+                                ?: downloadManager.downloadedTracks.value
+                                    .firstOrNull { it.videoId == id }
+                                    ?.thumbnailUrl
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.toUri()
+                            val updatedMetadata = if (artworkUri != null && item.mediaMetadata.artworkUri == null) {
+                                item.mediaMetadata.buildUpon().setArtworkUri(artworkUri).build()
+                            } else {
+                                item.mediaMetadata
+                            }
                             resolved += item.buildUpon()
                                 .setUri(targetUri)
+                                .setMediaMetadata(updatedMetadata)
                                 .build()
                         }
                     }
@@ -853,6 +1053,34 @@ class RazorTunePlaybackService : MediaLibraryService() {
                 )
                 .build()
 
+        private fun buildSearchAlbumsFolderMediaItem(query: String, count: Int? = null): MediaItem =
+            MediaItem.Builder()
+                .setMediaId("$SEARCH_ALBUMS_PREFIX$query")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle("Albums")
+                        .setSubtitle(count?.let { "$it albums for \"$query\"" } ?: "Albums for \"$query\"")
+                        .setIsBrowsable(true)
+                        .setIsPlayable(false)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS)
+                        .build(),
+                )
+                .build()
+
+        private fun buildSearchSongsFolderMediaItem(query: String, count: Int? = null): MediaItem =
+            MediaItem.Builder()
+                .setMediaId("$SEARCH_SONGS_PREFIX$query")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle("Songs")
+                        .setSubtitle(count?.let { "$it songs for \"$query\"" } ?: "Songs for \"$query\"")
+                        .setIsBrowsable(true)
+                        .setIsPlayable(false)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                        .build(),
+                )
+                .build()
+
         private fun buildSignInNoticeMediaItem(): MediaItem =
             MediaItem.Builder()
                 .setMediaId(INFO_SIGN_IN_ID)
@@ -874,13 +1102,30 @@ class RazorTunePlaybackService : MediaLibraryService() {
                     MediaMetadata.Builder()
                         .setTitle(title)
                         .setSubtitle(songCountText ?: subtitle)
-                        .setArtworkUri(thumbnailUrl?.toUri())
+                        .setArtworkUri(thumbnailUrl?.takeIf { it.isNotBlank() }?.toUri())
                         .setIsBrowsable(true)
                         .setIsPlayable(false)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
                         .build(),
                 )
                 .build()
+
+        private fun AlbumSummary.toBrowsableMediaItem(): MediaItem {
+            val subtitleText = year?.let { "$artist • $it" } ?: artist
+            return MediaItem.Builder()
+                .setMediaId("$PLAYLIST_PREFIX$browseId")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(title)
+                        .setSubtitle(subtitleText)
+                        .setArtworkUri(thumbnailUrl?.takeIf { it.isNotBlank() }?.toUri())
+                        .setIsBrowsable(true)
+                        .setIsPlayable(false)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_ALBUM)
+                        .build(),
+                )
+                .build()
+        }
 
         private fun HomeCardItem.CollectionCard.toBrowsableMediaItem(groupTitle: String? = null): MediaItem {
             val extras = Bundle().apply {
@@ -892,7 +1137,7 @@ class RazorTunePlaybackService : MediaLibraryService() {
                     MediaMetadata.Builder()
                         .setTitle(title)
                         .setSubtitle(subtitle)
-                        .setArtworkUri(thumbnailUrl?.toUri())
+                        .setArtworkUri(thumbnailUrl?.takeIf { it.isNotBlank() }?.toUri())
                         .setIsBrowsable(true)
                         .setIsPlayable(false)
                         .setMediaType(
@@ -917,7 +1162,7 @@ class RazorTunePlaybackService : MediaLibraryService() {
                 groupTitle?.let { putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, it) }
             }
             val localFile = downloadManager.getDownloadedFile(videoId)
-            val resolvedUri = if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+            val resolvedUri = if (localFile?.let { it.exists() && it.length() > 0L } == true) {
                 localFile.toUri()
             } else {
                 buildMediaUri(videoId)
@@ -930,7 +1175,7 @@ class RazorTunePlaybackService : MediaLibraryService() {
                         .setTitle(title)
                         .setArtist(artist)
                         .setAlbumTitle(album)
-                        .setArtworkUri(thumbnailUrl?.toUri())
+                        .setArtworkUri(thumbnailUrl?.takeIf { it.isNotBlank() }?.toUri())
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -942,12 +1187,13 @@ class RazorTunePlaybackService : MediaLibraryService() {
 
         private fun MediaItem.toTrackFallback(): Track {
             val meta = mediaMetadata
+            val cached = trackCache[mediaId]
             return Track(
                 videoId = mediaId,
-                title = meta.title?.toString().orEmpty().ifBlank { "Untitled Track" },
-                artist = meta.artist?.toString().orEmpty().ifBlank { "YouTube Music" },
-                album = meta.albumTitle?.toString(),
-                thumbnailUrl = meta.artworkUri?.toString(),
+                title = meta.title?.toString().orEmpty().ifBlank { cached?.title ?: "Untitled Track" },
+                artist = meta.artist?.toString().orEmpty().ifBlank { cached?.artist ?: "YouTube Music" },
+                album = meta.albumTitle?.toString() ?: cached?.album,
+                thumbnailUrl = meta.artworkUri?.toString()?.takeIf { it.isNotBlank() } ?: cached?.thumbnailUrl,
             )
         }
     }
@@ -967,9 +1213,12 @@ class RazorTunePlaybackService : MediaLibraryService() {
         private const val LIKED_PLAYLIST_ID = "LM"
         private const val INFO_SIGN_IN_ID = "info_sign_in"
         private const val PLAYLIST_PREFIX = "playlist:"
+        private const val SEARCH_ALBUMS_PREFIX = "search_albums:"
+        private const val SEARCH_SONGS_PREFIX = "search_songs:"
         private const val EXTRA_PLAYLIST_ID = "playlist_id"
         private const val EXTRA_SOURCE_TAG = "source_tag"
         private const val EXTRA_SEARCH_QUERY = "search_query"
+
         const val ACTION_TOGGLE_LIKE = "com.example.razortune.ACTION_TOGGLE_LIKE"
 
         fun buildMediaUri(videoId: String): Uri =
